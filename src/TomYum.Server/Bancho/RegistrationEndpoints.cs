@@ -132,6 +132,26 @@ public static class RegistrationEndpoints
     };
 
     /// <summary>
+    /// Cloudflare's visitor-location headers (Cf-Region "Västra Götaland", Cf-Ipcity, ...) can hold
+    /// non-ASCII text, and HttpClient refuses to send any such header, which failed the whole sign-up
+    /// with a 502. osu-web reads only CF-Connecting-IP and CF-IPCountry (the new account's country),
+    /// both always ASCII: those are kept; other Cf-* headers and any non-ASCII header are dropped.
+    /// </summary>
+    private static bool ShouldForwardHeader(string name, Microsoft.Extensions.Primitives.StringValues values)
+    {
+        if (name.StartsWith("Cf-", StringComparison.OrdinalIgnoreCase)
+            && !name.Equals("CF-Connecting-IP", StringComparison.OrdinalIgnoreCase)
+            && !name.Equals("CF-IPCountry", StringComparison.OrdinalIgnoreCase))
+            return false;
+        foreach (var value in values)
+        {
+            if (value is not null && !System.Text.Ascii.IsValid(value))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Passes lazer's sign-up on to osu-web's <c>POST /users</c> and relays its reply. The original
     /// Host and the proxy's forwarding headers (X-Forwarded-For, CF-Connecting-IP) go along, so osu-web
     /// (which trusts private networks as proxies) sees the player's address for its sign-up rules.
@@ -153,8 +173,9 @@ public static class RegistrationEndpoints
             forward.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
         foreach (var (name, values) in request.Headers)
         {
-            if (!SkippedHeaders.Contains(name))
-                forward.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values);
+            if (SkippedHeaders.Contains(name) || !ShouldForwardHeader(name, values))
+                continue;
+            forward.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values);
         }
 
         forward.Headers.Host = request.Host.Value;
