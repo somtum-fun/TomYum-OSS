@@ -33,7 +33,23 @@ public sealed class Match
         Seed         = seed;
         for (var i = 0; i < SlotCount; i++)
             Slots[i] = new MatchSlot();
+        Channel.Match = this;
     }
+
+    /// <summary>The room's chat for someone outside it (referees, from IRC or the game's chat).</summary>
+    public string RefereeChannel => "#mp_" + Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Who may run the room's !mp commands without a slot (its maker, and those added with !mp addref).</summary>
+    public HashSet<int> Referees { get; } = [];
+
+    /// <summary>Made with !mp make: stays open when nobody is in it, until !mp close.</summary>
+    public bool RefereeRoom { get; set; }
+
+    /// <summary>!mp lock: players can't change slot or team.</summary>
+    public bool PlayersLocked { get; set; }
+
+    /// <summary>!mp ban: who can't join again.</summary>
+    public HashSet<int> Banned { get; } = [];
 
     /// <summary>Where the room's history is written (osu-web's match pages); none in tests.</summary>
     public MatchHistory? History { get; set; }

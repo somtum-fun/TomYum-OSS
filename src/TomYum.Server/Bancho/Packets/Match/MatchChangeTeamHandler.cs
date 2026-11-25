@@ -15,6 +15,7 @@ public sealed class MatchChangeTeamHandler : IClientPacketHandler
 
         lock (match.SyncRoot)
         {
+            if (match.PlayersLocked) return Task.CompletedTask; // !mp lock
             var idx = match.IndexOf(context.Player.UserId);
             if (idx >= 0)
                 match.Slots[idx].Team = match.Slots[idx].Team == 1 ? (byte)2 : (byte)1;

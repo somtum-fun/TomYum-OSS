@@ -52,7 +52,10 @@ public sealed class MatchHistory : BackgroundService
     }
 
     /// <summary>A room was made (its host in slot 0).</summary>
-    public void Created(Match match)
+    public void Created(Match match) => Created(match, null);
+
+    /// <summary>A room was made, by <paramref name="creatorId"/> (a referee's !mp make; null: its host).</summary>
+    public void Created(Match match, int? creatorId)
     {
         ArgumentNullException.ThrowIfNull(match);
         var room = _rooms.GetOrAdd(match, _ => new Room());
@@ -63,7 +66,7 @@ public sealed class MatchHistory : BackgroundService
         {
             name = match.Name;
             isPrivate = !string.IsNullOrEmpty(match.Password);
-            host = match.HostUserId;
+            host = creatorId ?? match.HostUserId;
         }
 
         Enqueue(async (db, ct) =>
@@ -293,11 +296,7 @@ public sealed class MatchHistory : BackgroundService
         if (room.Id is not { } id)
             return;
         var url = string.Create(CultureInfo.InvariantCulture, $"{_site}/community/matches/{id}");
-        var writer = new BanchoPacketWriter(160);
-        ChatEncoder.WriteMessage(writer, new BanchoMessage(BanchoBot.Name, $"Match history available [{url} here].", "#multiplayer", BanchoBot.UserId));
-        var bytes = writer.ToArray();
-        foreach (var member in match.Channel.Members)
-            member.Enqueue(bytes);
+        MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, $"Match history available [{url} here].");
     }
 
     private void Enqueue(Func<MySqlConnection, CancellationToken, Task> write) => _queue.Writer.TryWrite(write);

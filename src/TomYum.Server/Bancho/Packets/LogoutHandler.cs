@@ -31,6 +31,11 @@ public sealed class LogoutHandler : IClientPacketHandler
         // Whatever match the session followed as a tournament window (every session, to be sure).
         TournamentWatching.Stop(context.Player, context.Matches);
 
+        // Rooms whose chat it followed as a referee (#mp_<id>).
+        foreach (var room in context.Matches.All)
+            if (room.Channel.Contains(context.Player.UserId) && !MatchChat.InRoom(room, context.Player))
+                room.Channel.Leave(context.Player.UserId);
+
         // A tournament client window closing: only what it did itself (the player is still online).
         if (context.Player.IsTournamentClient)
         {

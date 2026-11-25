@@ -44,7 +44,10 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
 
         // Long messages are cut; too many too fast are dropped, and the sender is told.
         text = ChatLimits.Cut(text, ChatLimits.MaxMessageLength);
-        if (!context.Player.ChatRate.TryTake(DateTimeOffset.UtcNow))
+        // A referee's !mp commands in the room's #mp_<id> come in bursts (a pasted set/map/mods/team list): not rate
+        // limited. Someone who isn't in that room's chat is dropped below anyway.
+        var refereeCommand = target.StartsWith("#mp_", StringComparison.Ordinal) && text.StartsWith("!mp ", StringComparison.OrdinalIgnoreCase);
+        if (!refereeCommand && !context.Player.ChatRate.TryTake(DateTimeOffset.UtcNow))
         {
             ChatEncoder.WriteMessage(context.Response, new BanchoMessage(BanchoBot.Name, ChatLimits.TooFast, target, BanchoBot.UserId));
             return;
@@ -57,9 +60,17 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         ChatChannel? channel;
         if (target == "#multiplayer")
         {
-            var matchForChannel = context.Matches.GetByUserId(context.Player.UserId);
+            // The room the player is in, or the one a tournament client window follows.
+            var matchForChannel = context.Matches.GetByUserId(context.Player.UserId)
+                ?? (context.Player.WatchingMatchId is ushort watched ? context.Matches.Get(watched) : null);
             if (matchForChannel is null) return;
             channel = matchForChannel.Channel;
+        }
+        else if (target.StartsWith("#mp_", StringComparison.Ordinal))
+        {
+            // A room's chat from outside it (a referee): membership is checked below.
+            if (MatchChat.FromChannelName(context.Matches, target) is not { } refereeRoom) return;
+            channel = refereeRoom.Channel;
         }
         else if (target == "#spectator")
         {
@@ -116,14 +127,22 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
             await events.PublishAsync(new TomYum.Plugins.Abstractions.ChatMessageEvent(context.Player.UserId, sender, target, text), cancellationToken).ConfigureAwait(false);
 
         // Fan the message out to every other member of the channel.
-        var writer = new BanchoPacketWriter(128);
-        ChatEncoder.WriteMessage(writer, message);
-        var framed = writer.ToArray();
-        foreach (var member in channel.Members)
+        if (channel.Match is { } room)
         {
-            if (member.UserId != context.Player.UserId)
+            // A room's chat: #multiplayer to whoever is in it, #mp_<id> to referees outside it.
+            MatchChat.Post(room, sender, context.Player.UserId, text, exceptUserId: context.Player.UserId);
+        }
+        else
+        {
+            var writer = new BanchoPacketWriter(128);
+            ChatEncoder.WriteMessage(writer, message);
+            var framed = writer.ToArray();
+            foreach (var member in channel.Members)
             {
-                member.Enqueue(framed);
+                if (member.UserId != context.Player.UserId)
+                {
+                    member.Enqueue(framed);
+                }
             }
         }
 
@@ -140,9 +159,15 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         {
             // Let BanchoBot answer a command, posting its reply to the same channel.
             reply = await _bot.TryHandleCommandAsync(
-                context.Player, text, context.Player.Presence.Privileges, cancellationToken).ConfigureAwait(false);
+                context.Player, text, context.Player.Presence.Privileges, target, cancellationToken).ConfigureAwait(false);
         }
-        if (reply is not null)
+        if (reply is not null && channel.Match is { } replyRoom)
+        {
+            MatchChat.Post(replyRoom, BanchoBot.Name, BanchoBot.UserId, reply);
+            _chatLog?.Record(BanchoBot.UserId, BanchoBot.Name, target, reply);
+            _website?.ForwardChannelMessage(BanchoBot.UserId, target, reply);
+        }
+        else if (reply is not null)
         {
             var botWriter = new BanchoPacketWriter(128);
             ChatEncoder.WriteMessage(botWriter, new BanchoMessage(BanchoBot.Name, reply, target, BanchoBot.UserId));

@@ -45,7 +45,7 @@ public class MpKickTests
 
         var reply = await commands.TryHandleAsync(players.GetByUsername("Guest")!, "!mp kick Other", BanchoPrivileges.Player);
 
-        Assert.Equal("Only the host can kick players.", reply);
+        Assert.Equal("Only the host or a referee can do that.", reply);
         Assert.Equal(3, room.PlayerIds().Count);
     }
 

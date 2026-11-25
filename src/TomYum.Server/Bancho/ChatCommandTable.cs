@@ -51,8 +51,10 @@ public sealed class ChatCommandAttribute : Attribute
 /// <param name="RawText">The whole message.</param>
 /// <param name="Privileges">The caller's in-game privileges.</param>
 /// <param name="CancellationToken">Cancelled when the request is.</param>
+/// <param name="Channel">The channel it was typed in (e.g. <c>#mp_12</c>), or null for a private message.</param>
 public sealed record ChatCommandContext(
-    OnlinePlayer Caller, string Name, string[] Parts, string RawText, BanchoPrivileges Privileges, CancellationToken CancellationToken)
+    OnlinePlayer Caller, string Name, string[] Parts, string RawText, BanchoPrivileges Privileges, CancellationToken CancellationToken,
+    string? Channel = null)
 {
     /// <summary>The words after the command.</summary>
     public string[] Args => Parts.Length > 1 ? Parts[1..] : [];

@@ -45,7 +45,7 @@ public sealed class JoinMatchHandler : IClientPacketHandler
 
         lock (match.SyncRoot)
         {
-            if (!string.IsNullOrEmpty(match.Password) && match.Password != password)
+            if ((!string.IsNullOrEmpty(match.Password) && match.Password != password) || match.Banned.Contains(context.Player.UserId))
             {
                 context.Response.WritePacket(ServerPacketId.MatchJoinFail, null);
                 return Task.CompletedTask;

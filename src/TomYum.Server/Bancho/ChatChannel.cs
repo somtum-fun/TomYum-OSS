@@ -37,6 +37,9 @@ public sealed class ChatChannel
     /// <summary>Only staff (and the server itself) may post in it, from the game or IRC (e.g. <c>#announce</c>).</summary>
     public bool StaffOnly { get; init; }
 
+    /// <summary>The room this is the chat of (<c>#multiplayer</c>, and <c>#mp_&lt;id&gt;</c> for referees), else null.</summary>
+    public Match? Match { get; set; }
+
     private volatile bool _locked;
 
     /// <summary>Locked by staff (<see cref="ChannelLocks"/>): only staff can talk; players' messages are dropped silently.</summary>

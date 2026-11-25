@@ -318,23 +318,27 @@ public sealed class IrcSession : IDisposable
         return true;
     }
 
+    /// <summary>A channel by its IRC name: the server's, or a room's chat as #mp_&lt;id&gt; (its referees').</summary>
+    private ChatChannel? Channel(string name) =>
+        _channels.Get(name) ?? Bancho.MatchChat.FromChannelName(_matches, name)?.Channel;
+
     private async Task JoinAsync(string name, CancellationToken cancellationToken)
     {
-        if (_channels.Get(name) is null)
+        if (Channel(name) is null)
         {
             await SendAsync(Host, "403", _nick, name, "No such channel").ConfigureAwait(false);
             return;
         }
         await DispatchAsync(ClientPacketId.ChannelJoin, w => w.WriteString(name), cancellationToken).ConfigureAwait(false);
-        if (_channels.Get(name) is { } channel && channel.Contains(_player!.UserId) && _joined.Add(channel.Name))
-            await AnnounceJoinAsync(channel).ConfigureAwait(false);
+        if (Channel(name) is { } channel && channel.Contains(_player!.UserId) && _joined.Add(name))
+            await AnnounceJoinAsync(name).ConfigureAwait(false);
     }
 
-    private async Task AnnounceJoinAsync(ChatChannel channel)
+    private async Task AnnounceJoinAsync(string name)
     {
-        await SendAsync(Mask(_nick), "JOIN", channel.Name).ConfigureAwait(false);
-        await TopicAsync(channel.Name).ConfigureAwait(false);
-        await NamesAsync(channel.Name).ConfigureAwait(false);
+        await SendAsync(Mask(_nick), "JOIN", name).ConfigureAwait(false);
+        await TopicAsync(name).ConfigureAwait(false);
+        await NamesAsync(name).ConfigureAwait(false);
     }
 
     private async Task SayAsync(string target, string text, CancellationToken cancellationToken)
@@ -355,19 +359,31 @@ public sealed class IrcSession : IDisposable
 
     private async Task NamesAsync(string name)
     {
-        if (_channels.Get(name) is { } channel)
+        if (Channel(name) is { } channel)
         {
             var nicks = channel.Members.Where(m => !m.IsRestricted).Select(m => IrcLine.Nick(m.Presence.Username)).ToList();
             foreach (var chunk in nicks.Chunk(40))
-                await SendAsync(Host, "353", _nick, "=", channel.Name, string.Join(' ', chunk)).ConfigureAwait(false);
+                await SendAsync(Host, "353", _nick, "=", name, string.Join(' ', chunk)).ConfigureAwait(false);
         }
         await SendAsync(Host, "366", _nick, name, "End of /NAMES list.").ConfigureAwait(false);
     }
 
     private async Task TopicAsync(string name)
     {
-        if (_channels.Get(name) is { } channel)
-            await SendAsync(Host, "332", _nick, channel.Name, channel.Topic).ConfigureAwait(false);
+        if (Channel(name) is { } channel)
+        {
+            string topic;
+            if (channel.Match is { } room)
+            {
+                lock (room.SyncRoot)
+                    topic = "Room: " + room.Name;
+            }
+            else
+            {
+                topic = channel.Topic;
+            }
+            await SendAsync(Host, "332", _nick, name, topic).ConfigureAwait(false);
+        }
     }
 
     private async Task WhoisAsync(string nick)
@@ -473,8 +489,9 @@ public sealed class IrcSession : IDisposable
                         await SendAsync(Mask(BanchoBot.Name), "NOTICE", _nick, part).ConfigureAwait(false);
                     break;
                 case ServerPacketId.ChannelJoinSuccess:
-                    if (_channels.Get(text[0]) is { } channel && _joined.Add(channel.Name))
-                        await AnnounceJoinAsync(channel).ConfigureAwait(false);
+                    // A room's chat is #mp_<id> here (an IRC session is never in a slot, so never #multiplayer).
+                    if (Channel(text[0]) is not null && _joined.Add(text[0]))
+                        await AnnounceJoinAsync(text[0]).ConfigureAwait(false);
                     break;
                 case ServerPacketId.UserDmBlocked:
                     await SendAsync(Host, "404", _nick, IrcLine.Nick(text[0]), "They only take messages from friends").ConfigureAwait(false);

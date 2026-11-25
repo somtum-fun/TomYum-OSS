@@ -25,6 +25,22 @@ public sealed class ChannelJoinHandler : IClientPacketHandler
             return Task.CompletedTask;
         }
 
+        // A room's chat from outside it (#mp_<id>): its referees, and staff.
+        if (name.StartsWith("#mp_", StringComparison.Ordinal))
+        {
+            if (MatchChat.FromChannelName(context.Matches, name) is { } room && MatchChat.IsReferee(room, context.Player))
+            {
+                room.Channel.Join(context.Player);
+                context.Player.JoinChannel(name);
+                ChatEncoder.WriteChannelJoinSuccess(context.Response, name);
+            }
+            else
+            {
+                ChatEncoder.WriteChannelKick(context.Response, name);
+            }
+            return Task.CompletedTask;
+        }
+
         var channel = context.Channels.Get(name);
         if (channel is null)
         {

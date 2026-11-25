@@ -88,7 +88,7 @@ internal static class TournamentWatching
             return true;
         lock (match.SyncRoot)
         {
-            if (match.HostUserId == player.UserId || MatchBroadcast.IsInMatch(player.UserId, match))
+            if (match.HostUserId == player.UserId || MatchBroadcast.IsInMatch(player.UserId, match) || match.Referees.Contains(player.UserId))
                 return true;
         }
         await using var scope = context.Services.CreateAsyncScope();

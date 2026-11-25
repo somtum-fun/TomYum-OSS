@@ -73,6 +73,30 @@ public sealed class IrcTests
     }
 
     [Fact]
+    public async Task AReferee_RunsARoomFromIrc_InItsMpChannel()
+    {
+        await using var server = await IrcHarness.StartAsync();
+        using var irc = await server.ConnectAsync("Some_Player", await server.Tokens.CreateAsync(server.Ids["Some Player"]));
+        await irc.UntilAsync(" 376 ");
+
+        // !mp make in a PM: the room is made, and the referee is put in its #mp_<id>.
+        await irc.SendAsync("PRIVMSG BanchoBot :!mp make Final");
+        var made = await irc.UntilAsync(" 366 ");
+        var room = Assert.Single(server.Matches.All);
+        var channel = room.RefereeChannel;
+        Assert.Contains(made, l => l == $":Some_Player!Some_Player@irc.test JOIN :{channel}");
+
+        // JOIN #mp_<id> again answers like any channel (not 403), and commands typed there run.
+        await irc.SendAsync($"JOIN {channel}");
+        await irc.SendAsync($"PRIVMSG {channel} :!mp name Grand Final");
+        Assert.Contains(await irc.UntilAsync("Room name updated"), l => l.Contains($"PRIVMSG {channel} :Room name updated to \"Grand Final\".", StringComparison.Ordinal));
+
+        await irc.SendAsync($"PRIVMSG {channel} :!mp close");
+        Assert.Contains(await irc.UntilAsync($"PART {channel}"), l => l.Contains($"PART {channel}", StringComparison.Ordinal));
+        Assert.Empty(server.Matches.All);
+    }
+
+    [Fact]
     public async Task ASecondIrcLogin_LogsTheFirstOut_ChannelsAndAll()
     {
         await using var server = await IrcHarness.StartAsync();
@@ -124,6 +148,8 @@ public sealed class IrcTests
         public PlayerRegistry Players => _services.GetRequiredService<PlayerRegistry>();
 
         public ChannelRegistry Channels => _services.GetRequiredService<ChannelRegistry>();
+
+        public MatchRegistry Matches => _services.GetRequiredService<MatchRegistry>();
 
         public IrcTokens Tokens => _services.GetRequiredService<IrcTokens>();
 

@@ -89,10 +89,20 @@ public sealed class BanchoBot
     /// <param name="message">The raw message text (may or may not start with <c>!</c>).</param>
     /// <param name="privileges">The caller's client privileges, used to gate staff-only commands.</param>
     /// <param name="cancellationToken">Cancels any repository work a command performs.</param>
+    /// <param name="channel">The channel it was typed in (e.g. <c>#mp_12</c>), or null for a private message.</param>
+    public Task<string?> TryHandleCommandAsync(
+        OnlinePlayer caller,
+        string message,
+        BanchoPrivileges privileges,
+        string? channel,
+        CancellationToken cancellationToken = default) =>
+        _commands.TryHandleAsync(caller, message, privileges, channel, cancellationToken);
+
+    /// <summary>A command from a private message or elsewhere outside a channel.</summary>
     public Task<string?> TryHandleCommandAsync(
         OnlinePlayer caller,
         string message,
         BanchoPrivileges privileges,
         CancellationToken cancellationToken = default) =>
-        _commands.TryHandleAsync(caller, message, privileges, cancellationToken);
+        _commands.TryHandleAsync(caller, message, privileges, null, cancellationToken);
 }

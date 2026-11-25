@@ -20,7 +20,7 @@ namespace TomYum.Server.Bancho;
 /// help note, who may run it): it's found by reflection and listed in <c>!help</c> automatically.
 /// Plugins' commands (<see cref="PluginCommandRegistry"/>) come after the built-in ones.
 /// </summary>
-public sealed class BanchoBotCommands
+public sealed partial class BanchoBotCommands
 {
     private static readonly ChatCommandTable<BanchoBotCommands> Table = new();
 
@@ -59,10 +59,19 @@ public sealed class BanchoBotCommands
         _maps = maps;
     }
 
+    public Task<string?> TryHandleAsync(
+        OnlinePlayer caller,
+        string message,
+        BanchoPrivileges privileges,
+        CancellationToken cancellationToken = default) =>
+        TryHandleAsync(caller, message, privileges, null, cancellationToken);
+
+    /// <summary>A command typed in <paramref name="channel"/> (e.g. <c>#mp_12</c>; null: a private message).</summary>
     public async Task<string?> TryHandleAsync(
         OnlinePlayer caller,
         string message,
         BanchoPrivileges privileges,
+        string? channel,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(message) || message[0] != '!')
@@ -73,7 +82,7 @@ public sealed class BanchoBotCommands
             return null;
 
         var command = parts[0].ToLowerInvariant();
-        var context = new ChatCommandContext(caller, command, parts, message, privileges, cancellationToken);
+        var context = new ChatCommandContext(caller, command, parts, message, privileges, cancellationToken, channel);
         if (Table.All.FirstOrDefault(c => c.Name == command) is { Access: CommandAccess.Staff } && !IsStaff(privileges))
             return StaffOnly;
         var (found, reply) = await Table.RunAsync(this, context).ConfigureAwait(false);
@@ -103,9 +112,9 @@ public sealed class BanchoBotCommands
     [ChatCommand("plugins", Hidden = true)]
     private string PluginsCommand(ChatCommandContext context) => ListPlugins();
 
-    [ChatCommand("mp", Usage = "<start|abort|countdown|host|kick|invite>")]
+    [ChatCommand("mp", Usage = "<make|close|settings|start|abort|timer|map|mods|set|size|team|move|lock|unlock|host|clearhost|kick|ban|invite|name|password|addref|removeref|listrefs>")]
     private Task<string?> Mp(ChatCommandContext context) =>
-        MpAsync(context.Caller, context.Parts, context.Privileges, context.CancellationToken);
+        MpAsync(context.Caller, context.Parts, context.Privileges, context.Channel, context.CancellationToken);
 
     [ChatCommand("map", Usage = "<rank|love|qualify|unrank|reset> [set|map]", Help = "BN, after /np")]
     private async Task<string?> MapCommand(ChatCommandContext context) => _maps is null
@@ -347,37 +356,6 @@ public sealed class BanchoBotCommands
 
     // ---- !mp subcommands ----
 
-    private async Task<string?> MpAsync(
-        OnlinePlayer caller,
-        string[] parts,
-        BanchoPrivileges privileges,
-        CancellationToken cancellationToken)
-    {
-        if (parts.Length < 2)
-            return "Usage: !mp <start [seconds]|abort|countdown <seconds>|host <player>|kick <player>|invite <player>>";
-
-        var sub = parts[1].ToLowerInvariant();
-
-        var match = _matches.GetByUserId(caller.UserId);
-        if (match is null)
-            return "You are not in a multiplayer room.";
-
-        // Only the host can control the match.
-        if (sub is "start" or "abort" or "countdown" && match.HostUserId != caller.UserId && !IsStaff(privileges))
-            return "Only the host can do that.";
-
-        return sub switch
-        {
-            "start"     => await MpStartAsync(match, parts).ConfigureAwait(false),
-            "abort"     => TomYum.Server.Admin.MatchModeration.Abort(match, _players) ? null : "Nothing to abort.",
-            "countdown" => await MpCountdownAsync(match, parts).ConfigureAwait(false),
-            "host"      => MpHost(match, parts, caller, privileges),
-            "kick"      => MpKick(match, parts, caller, privileges),
-            "invite"    => MpInvite(match, parts, caller),
-            _ => string.Create(CultureInfo.InvariantCulture, $"Unknown !mp subcommand \"{sub}\"."),
-        };
-    }
-
     private async Task<string?> MpStartAsync(Match match, string[] parts)
     {
         if (parts.Length > 2 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var secs) && secs > 0)
@@ -492,8 +470,6 @@ public sealed class BanchoBotCommands
 
     private string MpHost(Match match, string[] parts, OnlinePlayer caller, BanchoPrivileges privileges)
     {
-        if (!IsStaff(privileges) && match.HostUserId != caller.UserId)
-            return "Only the host can transfer host.";
         if (parts.Length < 3)
             return "Usage: !mp host <username>";
 
@@ -534,8 +510,6 @@ public sealed class BanchoBotCommands
 
     private string MpKick(Match match, string[] parts, OnlinePlayer caller, BanchoPrivileges privileges)
     {
-        if (!IsStaff(privileges) && match.HostUserId != caller.UserId)
-            return "Only the host can kick players.";
         if (parts.Length < 3)
             return "Usage: !mp kick <username>";
 
@@ -573,14 +547,7 @@ public sealed class BanchoBotCommands
     }
 
     /// <summary>Posts a bot message directly into the match's per-room channel.</summary>
-    private static void PostToMatch(Match match, string text)
-    {
-        var w = new BanchoPacketWriter(128);
-        ChatEncoder.WriteMessage(w, new BanchoMessage(BanchoBot.Name, text, "#multiplayer", BanchoBot.UserId));
-        var bytes = w.ToArray();
-        foreach (var member in match.Channel.Members)
-            member.Enqueue(bytes);
-    }
+    private static void PostToMatch(Match match, string text) => MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, text);
 
     // ---- !setpriv ----
 

@@ -29,7 +29,8 @@ internal static class MatchBroadcast
     /// <summary>Sends <paramref name="bytes"/> to every online player who has the lobby open.</summary>
     internal static void ToLobby(PlayerRegistry registry, byte[] bytes)
     {
-        foreach (var p in registry.All)
+        // Every session, tournament client windows included: the tournament manager lists the lobby's rooms.
+        foreach (var p in registry.AllSessions)
             if (p.InLobby) p.Enqueue(bytes);
     }
 
@@ -39,8 +40,8 @@ internal static class MatchBroadcast
         var inMatch = EncodeMatch(ServerPacketId.UpdateMatch, match, sendPassword: true);
         var inLobby = EncodeMatch(ServerPacketId.UpdateMatch, match, sendPassword: false);
         ToMatch(match, registry, inMatch, inLobby);
-        foreach (var p in registry.All)
-            if (p.InLobby && !IsInMatch(p.UserId, match))
+        foreach (var p in registry.AllSessions)
+            if (p.InLobby && (p.IsTournamentClient || !IsInMatch(p.UserId, match)))
                 p.Enqueue(inLobby);
     }
 
@@ -93,8 +94,13 @@ internal static class MatchBroadcast
     internal static bool RemovePlayer(
         Bancho.Match match, OnlinePlayer player, PlayerRegistry registry, MatchRegistry matches)
     {
-        // Remove from per-match chat channel first so they don't receive the UpdateMatch we're about to send.
-        match.Channel.Leave(player.UserId);
+        // Remove from per-match chat channel first so they don't receive the UpdateMatch we're about to send
+        // (a referee keeps it, as #mp_<id>).
+        bool referee;
+        lock (match.SyncRoot)
+            referee = match.Referees.Contains(player.UserId);
+        if (!referee)
+            match.Channel.Leave(player.UserId);
         player.LeaveChannel("#multiplayer");
 
         // Send CHANNEL_KICK so the client closes the #multiplayer tab and navigates back to the lobby.
@@ -114,7 +120,13 @@ internal static class MatchBroadcast
             }
 
             var remaining = match.PlayerIds();
-            if (remaining.Count == 0)
+            if (remaining.Count == 0 && match.RefereeRoom)
+            {
+                // A referee's room (!mp make) waits for its players until !mp close.
+                match.HostUserId = 0;
+                matchEnded = false;
+            }
+            else if (remaining.Count == 0)
             {
                 // Room is empty — cancel any countdown, disband, notify lobby.
                 match.CountdownCts?.Cancel();
@@ -129,8 +141,12 @@ internal static class MatchBroadcast
                 return true;
             }
 
-            // Transfer host if needed.
-            if (match.HostUserId == player.UserId)
+            // Transfer host if needed (a referee's room has no host until a referee sets one).
+            else if (match.HostUserId == player.UserId && match.RefereeRoom)
+            {
+                match.HostUserId = 0;
+            }
+            else if (match.HostUserId == player.UserId)
             {
                 match.HostUserId = remaining[0];
                 newHost = remaining[0];

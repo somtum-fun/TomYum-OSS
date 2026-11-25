@@ -25,7 +25,16 @@ public sealed class ChannelPartHandler : IClientPacketHandler
             return Task.CompletedTask;
         }
 
-        context.Channels.Get(name)?.Leave(context.Player.UserId);
+        // A referee leaving a room's chat (#mp_<id>) stays in it while they have a slot there.
+        if (MatchChat.FromChannelName(context.Matches, name) is { } room)
+        {
+            if (!MatchChat.InRoom(room, context.Player))
+                room.Channel.Leave(context.Player.UserId);
+        }
+        else
+        {
+            context.Channels.Get(name)?.Leave(context.Player.UserId);
+        }
         context.Player.LeaveChannel(name);
         return Task.CompletedTask;
     }
