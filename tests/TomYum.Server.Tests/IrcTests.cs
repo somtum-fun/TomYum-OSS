@@ -97,6 +97,27 @@ public sealed class IrcTests
     }
 
     [Fact]
+    public async Task RemovingAnotherReferee_KeepsTheCallerInTheMpChannel()
+    {
+        await using var server = await IrcHarness.StartAsync();
+        server.GamePlayer("Game Player");
+        using var irc = await server.ConnectAsync("Some_Player", await server.Tokens.CreateAsync(server.Ids["Some Player"]));
+        await irc.UntilAsync(" 376 ");
+        await irc.SendAsync("PRIVMSG BanchoBot :!mp make Final");
+        await irc.UntilAsync(" 366 ");
+        var channel = Assert.Single(server.Matches.All).RefereeChannel;
+
+        await irc.SendAsync($"PRIVMSG {channel} :!mp addref Game_Player");
+        await irc.UntilAsync("Added Game Player");
+        await irc.SendAsync($"PRIVMSG {channel} :!mp removeref Game_Player");
+        await irc.UntilAsync("Removed Game Player");
+
+        // The caller still hears the room: the next command's answer comes back.
+        await irc.SendAsync($"PRIVMSG {channel} :!mp name Still Here");
+        Assert.Contains(await irc.UntilAsync("Room name updated"), l => l.Contains($"PRIVMSG {channel} :Room name updated", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ASecondIrcLogin_LogsTheFirstOut_ChannelsAndAll()
     {
         await using var server = await IrcHarness.StartAsync();
