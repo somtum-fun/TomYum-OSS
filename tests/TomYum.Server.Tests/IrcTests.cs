@@ -118,6 +118,36 @@ public sealed class IrcTests
     }
 
     [Fact]
+    public async Task AnIrcReferee_KeepsTheRoom_WhileTheirTournamentClientFollowsIt()
+    {
+        await using var server = await IrcHarness.StartAsync();
+        using var irc = await server.ConnectAsync("Some_Player", await server.Tokens.CreateAsync(server.Ids["Some Player"]));
+        await irc.UntilAsync(" 376 ");
+        await irc.SendAsync("PRIVMSG BanchoBot :!mp make Final");
+        await irc.UntilAsync(" 366 ");
+        var room = Assert.Single(server.Matches.All);
+        var channel = room.RefereeChannel;
+
+        // The same account's tournament client window follows the room: it takes the account's place in the room's chat.
+        var window = server.Players.AddTournamentClient(new BanchoPresence { UserId = server.Ids["Some Player"], Username = "Some Player" })!;
+        lock (room.SyncRoot)
+            room.TournamentWatchers.Add(window);
+        window.WatchingMatchId = room.Id;
+        room.Channel.Join(window);
+
+        await irc.SendAsync($"PRIVMSG {channel} :!mp name One");
+        Assert.Contains(await irc.UntilAsync("Room name updated"), l => l.Contains($"PRIVMSG {channel} :Room name updated to \"One\".", StringComparison.Ordinal));
+
+        // The window stops following (the account leaves the room's chat): the IRC referee still runs the room.
+        room.Channel.Leave(window.UserId);
+        await irc.SendAsync($"PRIVMSG {channel} :!mp name Two");
+        Assert.Contains(await irc.UntilAsync("\"Two\""), l => l.Contains($"PRIVMSG {channel} :Room name updated to \"Two\".", StringComparison.Ordinal));
+        await irc.SendAsync($"PRIVMSG {channel} :!mp close");
+        await irc.UntilAsync($"PART {channel}");
+        Assert.Empty(server.Matches.All);
+    }
+
+    [Fact]
     public async Task ASecondIrcLogin_LogsTheFirstOut_ChannelsAndAll()
     {
         await using var server = await IrcHarness.StartAsync();

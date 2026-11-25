@@ -296,7 +296,7 @@ public sealed class MatchHistory : BackgroundService
         if (room.Id is not { } id)
             return;
         var url = string.Create(CultureInfo.InvariantCulture, $"{_site}/community/matches/{id}");
-        MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, $"Match history available [{url} here].");
+        MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, $"Match history available [{url} here].", registry: _players);
     }
 
     private void Enqueue(Func<MySqlConnection, CancellationToken, Task> write) => _queue.Writer.TryWrite(write);

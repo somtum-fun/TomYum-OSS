@@ -36,11 +36,22 @@ public static class MatchChat
     }
 
     /// <summary>Posts a line in the room's chat, to everyone in it under the name they know it by.</summary>
-    public static void Post(Match match, string sender, int senderId, string text, int exceptUserId = 0)
+    /// <param name="match">The room.</param>
+    /// <param name="sender">Who says it.</param>
+    /// <param name="senderId">Their user id.</param>
+    /// <param name="text">The line.</param>
+    /// <param name="exceptUserId">Who doesn't get it (the sender: their own line).</param>
+    /// <param name="registry">
+    /// The online sessions: a channel keeps one session per account, so an account in the room's chat twice (a referee on
+    /// IRC whose tournament client window follows the room too) would hear it in only one of them. Every session that
+    /// joined #mp_&lt;id&gt; itself gets it as well.
+    /// </param>
+    public static void Post(Match match, string sender, int senderId, string text, int exceptUserId = 0, PlayerRegistry? registry = null)
     {
         ArgumentNullException.ThrowIfNull(match);
         byte[]? inRoom = null;
         byte[]? outside = null;
+        var reached = new HashSet<OnlinePlayer>(ReferenceEqualityComparer.Instance);
         foreach (var member in match.Channel.Members)
         {
             if (member.UserId == exceptUserId)
@@ -49,7 +60,24 @@ public static class MatchChat
                 ? inRoom ??= Encode(sender, senderId, text, "#multiplayer")
                 : outside ??= Encode(sender, senderId, text, match.RefereeChannel);
             member.Enqueue(bytes);
+            reached.Add(member);
         }
+
+        if (registry is null)
+            return;
+        foreach (var session in registry.AllSessions)
+        {
+            if (session.UserId != exceptUserId && !reached.Contains(session) && session.IsInChannel(match.RefereeChannel))
+                session.Enqueue(outside ??= Encode(sender, senderId, text, match.RefereeChannel));
+        }
+    }
+
+    /// <summary>Whether <paramref name="player"/> may talk in the room's chat: a member, or a session that joined #mp_&lt;id&gt;.</summary>
+    public static bool MayTalk(Match match, OnlinePlayer player)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        ArgumentNullException.ThrowIfNull(player);
+        return match.Channel.Contains(player.UserId) || (player.IsInChannel(match.RefereeChannel) && IsReferee(match, player));
     }
 
     /// <summary>The room <paramref name="name"/> (<c>#mp_&lt;id&gt;</c>) names, or null.</summary>

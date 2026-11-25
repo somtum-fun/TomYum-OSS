@@ -151,6 +151,10 @@ public sealed partial class BanchoBotCommands
         foreach (var member in match.Channel.Members)
             if (!MatchChat.InRoom(match, member))
                 outside.Add(member);
+        // Sessions that joined #mp_<id> themselves (another window of the account may hold its place in the chat).
+        foreach (var session in _players.AllSessions)
+            if (session.IsInChannel(match.RefereeChannel) && !outside.Contains(session))
+                outside.Add(session);
 
         foreach (var userId in playerIds)
         {
@@ -203,11 +207,18 @@ public sealed partial class BanchoBotCommands
             removed = match.Referees.Remove(user.Id);
         if (!removed)
             return string.Create(CultureInfo.InvariantCulture, $"{user.Name} isn't a referee of this match.");
-        if (_players.GetByUserId(user.Id) is { } online && !MatchChat.InRoom(match, online) && !MatchChat.IsRefereeStaff(online.Presence.Privileges))
+        // Every session of theirs following the room as a referee (the game, IRC, a tournament client window).
+        foreach (var online in _players.AllSessions.Where(p => p.UserId == user.Id))
         {
-            match.Channel.Leave(online.UserId);
-            online.LeaveChannel(match.RefereeChannel);
-            online.Enqueue(new BanchoPacketWriter(32).WriteStringPacket(ServerPacketId.ChannelKick, match.RefereeChannel).ToArray());
+            if (MatchChat.InRoom(match, online) || MatchChat.IsRefereeStaff(online.Presence.Privileges))
+                continue;
+            if (match.Channel.Members.Any(m => ReferenceEquals(m, online)))
+                match.Channel.Leave(online.UserId);
+            if (online.IsInChannel(match.RefereeChannel))
+            {
+                online.LeaveChannel(match.RefereeChannel);
+                online.Enqueue(new BanchoPacketWriter(32).WriteStringPacket(ServerPacketId.ChannelKick, match.RefereeChannel).ToArray());
+            }
         }
         return string.Create(CultureInfo.InvariantCulture, $"Removed {user.Name} from the match referees.");
     }

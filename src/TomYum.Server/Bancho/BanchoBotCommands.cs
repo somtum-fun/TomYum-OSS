@@ -547,7 +547,7 @@ public sealed partial class BanchoBotCommands
     }
 
     /// <summary>Posts a bot message directly into the match's per-room channel.</summary>
-    private static void PostToMatch(Match match, string text) => MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, text);
+    private void PostToMatch(Match match, string text) => MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, text, registry: _players);
 
     // ---- !setpriv ----
 

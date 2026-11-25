@@ -87,7 +87,9 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
             channel = context.Channels.Get(target);
         }
 
-        if (channel is null || !channel.Contains(context.Player.UserId))
+        // A room's chat: a member, or a session that joined its #mp_<id> (another window of the same account may hold
+        // the account's place in the channel, e.g. a referee on IRC whose tournament client follows the room).
+        if (channel is null || (channel.Match is { } talkRoom ? !MatchChat.MayTalk(talkRoom, context.Player) : !channel.Contains(context.Player.UserId)))
         {
             return;
         }
@@ -130,7 +132,7 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         if (channel.Match is { } room)
         {
             // A room's chat: #multiplayer to whoever is in it, #mp_<id> to referees outside it.
-            MatchChat.Post(room, sender, context.Player.UserId, text, exceptUserId: context.Player.UserId);
+            MatchChat.Post(room, sender, context.Player.UserId, text, exceptUserId: context.Player.UserId, registry: context.Registry);
         }
         else
         {
@@ -163,7 +165,7 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         }
         if (reply is not null && channel.Match is { } replyRoom)
         {
-            MatchChat.Post(replyRoom, BanchoBot.Name, BanchoBot.UserId, reply);
+            MatchChat.Post(replyRoom, BanchoBot.Name, BanchoBot.UserId, reply, registry: context.Registry);
             _chatLog?.Record(BanchoBot.UserId, BanchoBot.Name, target, reply);
             _website?.ForwardChannelMessage(BanchoBot.UserId, target, reply);
         }
