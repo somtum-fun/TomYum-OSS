@@ -106,6 +106,7 @@ public sealed class ModeStatsTests : OsuWebDatabaseTest
         var byPp = await Board(null);
         Assert.Equal("1,2", Players(byPp));                                          // the top 2 by pp
         Assert.Equal(3, byPp.GetProperty("userScore").GetProperty("position").GetInt32());
+        Assert.Equal(3, byPp.GetProperty("total").GetInt32());                      // the whole board, not the 2 listed
         var byScore = await Board("score");
         Assert.Equal("2,3", Players(byScore));
         Assert.Equal(2, byScore.GetProperty("userScore").GetProperty("position").GetInt32());
@@ -138,6 +139,7 @@ public sealed class ModeStatsTests : OsuWebDatabaseTest
 
         Assert.Equal("2:500,3:400,1:300", Plays(await Board(null, null)));     // lazer mode: everyone's best
         Assert.Equal("1:300,2:200", Plays(await Board(true, null)));           // stable mode: best stable plays
+        Assert.Equal(2, (await Board(true, null)).GetProperty("total").GetInt32());
         var mine = await Board(true, 2);
         Assert.Equal(2, mine.GetProperty("userScore").GetProperty("position").GetInt32());
         Assert.Equal(200, mine.GetProperty("userScore").GetProperty("score").GetProperty("pp").GetDouble());

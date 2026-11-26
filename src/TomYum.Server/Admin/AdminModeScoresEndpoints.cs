@@ -25,7 +25,10 @@ public sealed record ModeScorePage(int Total, IReadOnlyList<ModeScore> Scores);
 public sealed record ModeLeaderboardEntry(int Position, int UserId, ModeScore Score);
 
 /// <summary>A map's Relax/Autopilot leaderboard, and the viewer's own best on it (wherever it places).</summary>
-public sealed record ModeLeaderboard(IReadOnlyList<ModeLeaderboardEntry> Scores, ModeLeaderboardEntry? UserScore);
+/// <param name="Scores">The plays listed, best first.</param>
+/// <param name="UserScore">The viewer's own play and position, when they have one.</param>
+/// <param name="Total">How many plays the whole board has (lazer shows "#3 of 120"), not just the ones listed.</param>
+public sealed record ModeLeaderboard(IReadOnlyList<ModeLeaderboardEntry> Scores, ModeLeaderboardEntry? UserScore, int Total = 0);
 
 /// <summary>Only these players' plays (the website's country, friend and team boards), posted since a country's list can be long.</summary>
 public sealed record ModeLeaderboardPlayers(IReadOnlyList<int> UserIds);
@@ -137,8 +140,11 @@ public static class AdminModeScoresEndpoints
         var ordered = byScore
             ? visible.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => s.Pp)
             : visible.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue);
-        var top = await ordered.Take(Math.Clamp(limit ?? 50, 1, 100)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var take = Math.Clamp(limit ?? 50, 1, 100);
+        var top = await ordered.Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
         var entries = top.Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration))).ToList();
+        // A short board is all of it; a full one is counted.
+        var total = top.Count < take ? top.Count : await visible.CountAsync(cancellationToken).ConfigureAwait(false);
 
         ModeLeaderboardEntry? mine = entries.FirstOrDefault(e => e.UserId == viewerId);
         if (mine is null && viewerId is { } viewer)
@@ -153,7 +159,7 @@ public static class AdminModeScoresEndpoints
                 mine = new ModeLeaderboardEntry(position, viewer, Describe(best, mode, configuration));
             }
         }
-        return Results.Ok(new ModeLeaderboard(entries, mine));
+        return Results.Ok(new ModeLeaderboard(entries, mine, total));
     }
 
     /// <summary>
@@ -188,7 +194,7 @@ public static class AdminModeScoresEndpoints
         ModeLeaderboardEntry? mine = entries.FirstOrDefault(e => e.UserId == viewerId);
         if (mine is null && viewerId is { } viewer && board.FindIndex(s => s.UserId == viewer) is var at and >= 0)
             mine = new ModeLeaderboardEntry(at + 1, viewer, Describe(board[at], mode, configuration));
-        return new ModeLeaderboard(entries, mine);
+        return new ModeLeaderboard(entries, mine, board.Count);
     }
 
     /// <summary>Relax (128) and Autopilot (8192): implied by the mode, so a mods filter leaves them out.</summary>
