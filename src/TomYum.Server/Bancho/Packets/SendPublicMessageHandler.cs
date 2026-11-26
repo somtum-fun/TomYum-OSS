@@ -155,7 +155,7 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
             channel.Locked = lockIt;
             if (context.Channels.Get(channel.Name) == channel)
                 _website?.SetWebsiteModerated(channel);
-            reply = ChannelLocks.Reply(target, lockIt);
+            reply = ChannelLocks.Reply(target, lockIt, text);
         }
         else
         {

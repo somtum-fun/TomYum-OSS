@@ -463,6 +463,8 @@ builder.Services.AddSingleton(gatewayOptions);
 var pluginErrors = new TomYum.Server.Plugins.PluginErrorLoggerProvider();
 builder.Logging.AddProvider(pluginErrors);
 var app = builder.Build();
+// Channel lock changes (!lock, !moderated, and a spectating emptying) are logged with the code path that made them.
+TomYum.Server.Bancho.ChannelLocks.Log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("TomYum.Server.Bancho.ChannelLocks");
 pluginErrors.Attach(app.Services.GetRequiredService<TomYum.Server.Plugins.EventBus>());
 
 // The gateway's player address, before anything reads X-Real-IP; WebSockets for its IRC relay.

@@ -170,4 +170,22 @@ public class ChannelLockTests
         Assert.Equal("That command is staff-only.", await bot.TryHandleCommandAsync(player, "!lock", BanchoPrivileges.Player));
         Assert.Contains("in the channel", await bot.TryHandleCommandAsync(staff, "!lock", Mod), StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("!moderated on", true)]
+    [InlineData("!MODERATED   off", false)]
+    [InlineData("!moderated", null)]
+    [InlineData("!moderated maybe", null)]
+    [InlineData("!lock", true)]
+    [InlineData("!unlock please", false)]
+    [InlineData("hello", null)]
+    public void ModeratedOnOff_IsOsusNameForLock(string text, bool? expected) => Assert.Equal(expected, ChannelLocks.Parse(text));
+
+    [Fact]
+    public void Moderated_AnswersInOsusWords_LockInOurs()
+    {
+        Assert.Equal("Moderated mode has been enabled", ChannelLocks.Reply("#spectator", true, "!moderated on"));
+        Assert.Equal("Moderated mode has been disabled", ChannelLocks.Reply("#spectator", false, "!moderated off"));
+        Assert.Equal(ChannelLocks.Reply("#osu", true), ChannelLocks.Reply("#osu", true, "!lock"));
+    }
 }

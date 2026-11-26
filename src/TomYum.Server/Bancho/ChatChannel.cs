@@ -46,7 +46,13 @@ public sealed class ChatChannel
     public bool Locked
     {
         get => _locked;
-        set => _locked = value;
+        set
+        {
+            var was = _locked;
+            _locked = value;
+            if (was != value)
+                ChannelLocks.Changed(this, value);
+        }
     }
 
     /// <summary>Current member count.</summary>

@@ -267,7 +267,7 @@ public sealed class OsuWebChatBridge : BackgroundService
             {
                 lockChannel.Locked = lockIt;
                 SetWebsiteModerated(lockChannel);
-                var lockReply = ChannelLocks.Reply(lockChannel.Name, lockIt);
+                var lockReply = ChannelLocks.Reply(lockChannel.Name, lockIt, message.Content);
                 var lockFramed = Frame(new BanchoMessage(BanchoBot.Name, lockReply, lockChannel.Name, BanchoBot.UserId));
                 foreach (var member in lockChannel.Members)
                     member.Enqueue(lockFramed);

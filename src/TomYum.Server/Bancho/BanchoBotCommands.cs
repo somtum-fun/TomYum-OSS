@@ -131,10 +131,13 @@ public sealed partial class BanchoBotCommands
 
     // !lock/!unlock said in a channel by staff is handled where the message arrives (it needs the channel); here
     // they're only listed in !help, refused for players and explained for a PM.
+    [ChatCommand("moderated", Usage = "on|off", Help = "say it in a channel: only staff can talk there while on (osu!'s command; !lock/!unlock too)", Access = CommandAccess.StaffCheckedByCommand)]
     [ChatCommand("lock", Help = "say it in a channel: only staff can talk there (players' messages are dropped)", Access = CommandAccess.StaffCheckedByCommand)]
     [ChatCommand("unlock", Help = "say it in a locked channel to open it again", Access = CommandAccess.StaffCheckedByCommand)]
     private static string Lock(ChatCommandContext context) => ChannelLocks.IsStaff(context.Privileges)
-        ? $"Say !{context.Name} in the channel itself (#osu, #spectator, #multiplayer...)."
+        ? context.Name == "moderated" && context.Args.Length == 0 && context.Channel is { Length: > 0 } and not "BanchoBot"
+            ? "Use !moderated on or !moderated off."
+            : $"Say !{context.Name}{(context.Name == "moderated" ? " on|off" : string.Empty)} in the channel itself (#osu, #spectator, #multiplayer...)."
         : "That command is staff-only.";
 
     [ChatCommand("restrict", Usage = "<user> <reason>", Access = CommandAccess.StaffCheckedByCommand)]
