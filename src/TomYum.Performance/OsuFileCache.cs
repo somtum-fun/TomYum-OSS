@@ -36,8 +36,20 @@ public sealed class OsuFileCache
     private static readonly TimeSpan MissingRemembered = TimeSpan.FromMinutes(30);
     private readonly ConcurrentDictionary<int, DateTimeOffset> _missing = new();
 
+    // Size cap: past it, the least recently used files go first, down to 90%. Custom maps (ids from
+    // Beatmap.CustomIdFloor) are never removed: they can't be downloaded again.
+    private const int CustomIdFloor = 10_000_000;
+    private static readonly TimeSpan TouchEvery = TimeSpan.FromDays(1);
+    private readonly long _maxBytes;
+    private long _approxBytes = -1; // -1: not measured yet
+    private int _pruning;
+
     /// <summary>Creates the cache over <paramref name="directory"/>, creating it if absent.</summary>
-    public OsuFileCache(string directory, HttpClient http, ILogger<OsuFileCache> log)
+    /// <param name="directory">Where the <c>{beatmapId}.osu</c> files are kept.</param>
+    /// <param name="http">Client for downloads from osu.ppy.sh.</param>
+    /// <param name="log">Logger.</param>
+    /// <param name="maxBytes">Size cap in bytes; 0 or less = no cap.</param>
+    public OsuFileCache(string directory, HttpClient http, ILogger<OsuFileCache> log, long maxBytes = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentNullException.ThrowIfNull(http);
@@ -46,6 +58,7 @@ public sealed class OsuFileCache
         _directory = directory;
         _http = http;
         _log = log;
+        _maxBytes = maxBytes;
         Directory.CreateDirectory(_directory);
     }
 
@@ -70,7 +83,10 @@ public sealed class OsuFileCache
             {
                 var cached = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
                 if (cached.Length > 0)
+                {
+                    MarkUsed(path);
                     return cached;
+                }
             }
             catch (IOException ex)
             {
@@ -101,6 +117,7 @@ public sealed class OsuFileCache
 
         await WriteAtomicAsync(path, bytes, cancellationToken).ConfigureAwait(false);
         _log.LogDebug("osu-cache: downloaded + cached beatmap {BeatmapId} ({Bytes} bytes)", beatmapId, bytes.Length);
+        Added(bytes.Length);
         return bytes;
     }
 
@@ -123,6 +140,90 @@ public sealed class OsuFileCache
     {
         var path = Path.Combine(_directory, beatmapId.ToString(CultureInfo.InvariantCulture) + ".osu");
         return File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+    }
+
+    /// <summary>
+    /// Records a read as a use (the file's access time; the write time is <see cref="Stamp"/>'s and stays), at most once a
+    /// day per file, so the cap removes what nobody has played for longest.
+    /// </summary>
+    private void MarkUsed(string path)
+    {
+        if (_maxBytes <= 0)
+            return;
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (now - File.GetLastAccessTimeUtc(path) > TouchEvery)
+                File.SetLastAccessTimeUtc(path, now);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void Added(long bytes)
+    {
+        if (_maxBytes <= 0)
+            return;
+        long total = Interlocked.Read(ref _approxBytes) < 0 ? -1 : Interlocked.Add(ref _approxBytes, bytes);
+        if (total < 0 || total > _maxBytes)
+            _ = Task.Run(Prune);
+    }
+
+    /// <summary>
+    /// Measures the cache and, when it's over the cap, removes the least recently used downloaded files (never a custom
+    /// map, never a write in progress) until it's at 90%. One at a time; runs off the request path.
+    /// </summary>
+    public void Prune()
+    {
+        if (_maxBytes <= 0 || Interlocked.Exchange(ref _pruning, 1) == 1)
+            return;
+        try
+        {
+            var files = new DirectoryInfo(_directory).EnumerateFiles("*.osu").ToList();
+            long total = files.Sum(f => f.Length);
+            if (total > _maxBytes)
+            {
+                long target = _maxBytes / 10 * 9;
+                int removed = 0;
+                long freed = 0;
+                var candidates = files
+                    .Where(f => int.TryParse(Path.GetFileNameWithoutExtension(f.Name), NumberStyles.None, CultureInfo.InvariantCulture, out int id) && id < CustomIdFloor)
+                    .OrderBy(f => f.LastAccessTimeUtc > f.LastWriteTimeUtc ? f.LastAccessTimeUtc : f.LastWriteTimeUtc);
+                foreach (var file in candidates)
+                {
+                    if (total <= target)
+                        break;
+                    try
+                    {
+                        long length = file.Length;
+                        file.Delete();
+                        total -= length;
+                        freed += length;
+                        removed++;
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+                _log.LogInformation("osu-cache: over its {Max} byte cap; removed {Count} least recently used files ({Freed} bytes)", _maxBytes, removed, freed);
+            }
+            Interlocked.Exchange(ref _approxBytes, total);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.LogWarning(ex, "osu-cache: couldn't check the cache's size");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _pruning, 0);
+        }
     }
 
     private void RememberMissing(int beatmapId)

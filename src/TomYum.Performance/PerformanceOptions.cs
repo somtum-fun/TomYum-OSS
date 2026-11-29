@@ -41,6 +41,12 @@ public sealed class PerformanceOptions
     public string? OsuCacheDirectory { get; set; }
 
     /// <summary>
+    /// Size cap of the <c>.osu</c> cache in megabytes (default 5120 = 5 GB): past it, the least recently used downloaded
+    /// files are removed (they're downloaded again when needed). Custom maps are never removed. 0 = no cap.
+    /// </summary>
+    public long OsuCacheMaxMegabytes { get; set; } = 5120;
+
+    /// <summary>
     /// The variants whose scores are worth what the same score without Relax/Autopilot is worth
     /// ("relax", "autopilot", both separated by commas or spaces, or none; none by default): a 727pp
     /// play is 727pp on the relax and autopilot boards too, instead of ppy's or a sidecar's relax formula. The variant still picks

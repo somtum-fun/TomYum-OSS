@@ -70,7 +70,8 @@ public static class PerformanceServiceCollectionExtensions
         services.AddSingleton(sp => new OsuFileCache(
             osuCacheDirectory,
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(OsuFileCache.HttpClientName),
-            sp.GetRequiredService<ILogger<OsuFileCache>>()));
+            sp.GetRequiredService<ILogger<OsuFileCache>>(),
+            Math.Max(0, options.OsuCacheMaxMegabytes) * 1024 * 1024));
 
         services.AddTransient<OfficialPerformanceCalculator>(); // cheap; resolved per pp calc
         services.AddSingleton<LegacyScoreConverter>();          // stable scores in lazer's scoring (website copies)

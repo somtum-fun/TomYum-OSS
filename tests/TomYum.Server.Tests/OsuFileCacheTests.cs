@@ -99,4 +99,62 @@ public class OsuFileCacheTests
 
         Assert.Equal(allowed, TomYum.Server.Beatmaps.DirectEndpoints.IsInternalCaller(context.Request));
     }
+
+    [Fact]
+    public void Prune_removes_the_least_recently_used_downloads_down_to_90_percent_and_never_a_custom_map()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tomyum-osucache-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // a 1000-byte cap; five 300-byte downloaded maps (1500) and one custom map
+            var cache = new OsuFileCache(dir, new HttpClient(new ThrowingHandler()), NullLogger<OsuFileCache>.Instance, maxBytes: 1000);
+            var start = DateTime.UtcNow.AddDays(-10);
+            for (int i = 0; i < 5; i++)
+            {
+                string path = Path.Combine(dir, (100 + i) + ".osu");
+                File.WriteAllBytes(path, new byte[300]);
+                File.SetLastWriteTimeUtc(path, start);
+                File.SetLastAccessTimeUtc(path, start.AddDays(i)); // 100 used longest ago, 104 most recently
+            }
+            string custom = Path.Combine(dir, "10000001.osu");
+            File.WriteAllBytes(custom, new byte[300]);
+            File.SetLastWriteTimeUtc(custom, start.AddDays(-100));
+            File.SetLastAccessTimeUtc(custom, start.AddDays(-100)); // the oldest of all, but custom
+
+            cache.Prune();
+
+            // 1800 total, target 900: the three least recently used downloads go (1800 -> 900)
+            Assert.False(File.Exists(Path.Combine(dir, "100.osu")));
+            Assert.False(File.Exists(Path.Combine(dir, "101.osu")));
+            Assert.False(File.Exists(Path.Combine(dir, "102.osu")));
+            Assert.True(File.Exists(Path.Combine(dir, "103.osu")));
+            Assert.True(File.Exists(Path.Combine(dir, "104.osu")));
+            Assert.True(File.Exists(custom));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Prune_does_nothing_without_a_cap()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tomyum-osucache-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cache = new OsuFileCache(dir, new HttpClient(new ThrowingHandler()), NullLogger<OsuFileCache>.Instance);
+            File.WriteAllBytes(Path.Combine(dir, "100.osu"), new byte[5000]);
+
+            cache.Prune();
+
+            Assert.True(File.Exists(Path.Combine(dir, "100.osu")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
 }
