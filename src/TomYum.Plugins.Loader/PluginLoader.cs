@@ -143,6 +143,12 @@ public sealed class PluginLoader : IPluginLoader
         return plugins;
     }
 
+    private static bool IsBuildOutput(string relativePath)
+    {
+        var top = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        return top.Equals("bin", StringComparison.OrdinalIgnoreCase) || top.Equals("obj", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<IPlugin?> LoadLooseAsync(string directory, string manifestPath, CancellationToken cancellationToken)
     {
         var manifest = JsonSerializer.Deserialize<LooseManifest>(
@@ -150,7 +156,10 @@ public sealed class PluginLoader : IPluginLoader
         if (manifest is null || string.IsNullOrWhiteSpace(manifest.Id))
             throw new InvalidOperationException("plugin.json is missing or has no 'id'.");
 
-        var sources = Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories).ToList();
+        // A dev's `dotnet build` in the folder leaves generated .cs under bin/ and obj/ (assembly attributes): skip them.
+        var sources = Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !IsBuildOutput(Path.GetRelativePath(directory, file)))
+            .ToList();
         if (sources.Count == 0)
             return null;
 

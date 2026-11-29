@@ -50,6 +50,32 @@ public sealed class SamplePlugin : IPlugin
     }
 
     [Fact]
+    public async Task LoadAllAsync_ignores_build_output_in_a_loose_source_plugin()
+    {
+        var (root, pluginDir) = WriteLoosePlugin();
+        try
+        {
+            // What `dotnet build` leaves behind: a second copy of the assembly attributes (CS0579 if compiled).
+            var obj = Path.Combine(pluginDir, "obj", "Debug", "net10.0");
+            Directory.CreateDirectory(obj);
+            File.WriteAllText(Path.Combine(obj, "AssemblyAttributes.cs"),
+                "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\n[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]");
+            Directory.CreateDirectory(Path.Combine(pluginDir, "bin"));
+            File.WriteAllText(Path.Combine(pluginDir, "bin", "broken.cs"), "this is not C#");
+
+            var loader = new PluginLoader(allowLooseSource: true);
+            var plugin = Assert.Single(await loader.LoadAllAsync(root));
+            Assert.Equal("test.sample", plugin.Manifest.Id);
+
+            await loader.UnloadAsync(plugin);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task LoadAllAsync_skips_loose_source_when_disabled()
     {
         var (root, _) = WriteLoosePlugin();
