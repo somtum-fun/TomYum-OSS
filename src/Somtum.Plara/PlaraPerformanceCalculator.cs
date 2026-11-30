@@ -73,7 +73,9 @@ public class PlaraPerformanceCalculator : PerformanceCalculator
         if (noFail)
             pp *= Math.Max(0.9, 1 - 0.02 * missed);
 
-        return pp * multiplier;
+        // A NaN accuracy or a ruleset's own huge star rating must never become NaN/∞ pp: worth nothing instead.
+        double total = pp * multiplier;
+        return double.IsFinite(total) && total > 0 ? total : 0;
     }
 
     /// <summary>A player's total: their best pp on each map, Σ pp_i · 0.95^i (no bonus for how many maps).</summary>
