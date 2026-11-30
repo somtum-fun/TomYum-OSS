@@ -3,7 +3,9 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
-## Unreleased
+## 1.0.0 (2026-12-01)
+
+The first stable release: from here on TomYum follows Semantic Versioning.
 
 ### Added
 - **Tournament referees**: `!mp make <name>` makes a room that stays open when empty until `!mp close`, run from its
@@ -17,8 +19,25 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
   go first, custom maps are kept.
 - `/web/osu-title-image.php` and `/web/check-updates-legacy.php` for old clients (an empty answer instead of a 404,
   and never an update).
+- **Limits under load and abuse**: per-session packet budgets (`Bancho:PacketBudget:Enforce=false` only logs), a
+  memory budget for all sessions' outbound queues together (`Bancho:MaxQueuedMegabytesTotal`; the sessions furthest
+  behind are ended first), TCP bancho connections per address (`Bancho:Tcp:MaxConnectionsPerAddress`, 64), IRC 16 per
+  address, per-address limits on a few open web endpoints, and comments at 10 a minute per player. Private and
+  loopback addresses aren't limited.
+- Impossible score values (counts or combo no map has, a score past stable's range, Relax in mania, Autopilot outside
+  osu!) are refused; accuracy can't overflow; pp is never NaN, infinite or negative, in any calculator.
+- setup.sh points the search alias `scores` at the score indexer's index, so a new server's leaderboards work.
 
 ### Changed
+- **Score submission scales**: the website's global ranks are recomputed every 10 s when something changed instead of
+  after every score (about 3x the submissions a second in a load test, and no more deadlocks with the score
+  processor); a leaderboard's names come from one query.
+- Background jobs: a fault in one never stops the server, and Redis timeouts are handled like Redis errors.
+- The replay is read only after the password checks out, and at most 8 MB.
+- Website first places count ranked plays only, as the leaderboards do.
+- Staff score removal only touches the moderated player's own scores.
+- ppy's score processor of 2026-11-30, kept on game packages 2026.1026.0 (2026.1124.0 changes the legacy max-score
+  estimate: move the server and the players' clients to a new lazer release together).
 - Relax/Autopilot leaderboards give the whole board's size (lazer's "#3 of 120").
 - Lazer sign-ups get the server's own country lookup when Cloudflare gives no country; Cloudflare's other location
   headers aren't passed on to osu-web.

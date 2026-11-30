@@ -1,6 +1,6 @@
 # TomYum Roadmap
 
-_Last updated: 2026-11-23 (version 0.9.0, the last series before 1.0.0)._ .NET 10; used in production for stable, lazer and the website.
+_Last updated: 2026-12-01 (version 1.0.0)._ .NET 10; used in production for stable, lazer and the website.
 
 `0.5.0` is the first **stable** release. `0.6.0` to `1.0.0` are small fixes and growing up:
 scaling, object storage, Kubernetes, and a core generic enough for anyone's server. How each feature
@@ -47,6 +47,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
   rulesets); beatmaps stored whole with a sync of newly ranked maps, mirrors set in the admin panel with failover;
   the rankings' inactivity rule from the admin panel; performance fixes from load tests; Redis and Elasticsearch
   passwords and a database account with rights on the app's databases only.
+- `1.0.0` (2026-12-01): the first stable release ([CHANGELOG.md](../CHANGELOG.md)). Tournament referees, limits under
+  load and abuse, score submission about 3x faster under load (global ranks batched), sturdier background jobs. SemVer
+  from here on.
 
 ## 0.6.0 – 1.0.0: small fixes, scaling, a generic core
 - [ ] Small fixes from production.
@@ -67,7 +70,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
       code, docs or defaults.
 - [ ] Docs for operators and contributors. Done: a changelog per version (CHANGELOG.md, from 0.9.0), a licence
       review of what's bundled ([third-party-packages.md](third-party-packages.md)).
-- [ ] Then `1.0.0`; afterwards SemVer: breaking changes bump the major version.
+- [x] Then `1.0.0`; afterwards SemVer: breaking changes bump the major version.
 
 ## Working rules
 - Commit every slice (revertable). Test every slice. Warnings are errors.
