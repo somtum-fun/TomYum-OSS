@@ -180,6 +180,13 @@ public static class RegistrationEndpoints
 
         forward.Headers.Host = request.Host.Value;
 
+        // The new account's country: Cloudflare's when the request came through it, else our own lookup of the
+        // player's address. A server not behind Cloudflare (dev) otherwise gave every lazer sign-up "XX".
+        forward.Headers.Remove("CF-IPCountry");
+        if ((IpCountry.FromHeader(LoginIps.ProxyHeader(context, "CF-IPCountry"))
+             ?? context.RequestServices.GetService<IpCountry>()?.Lookup(LoginIps.ClientAddress(context))) is { } country)
+            forward.Headers.TryAddWithoutValidation("CF-IPCountry", country.ToUpperInvariant());
+
         try
         {
             var http = context.RequestServices.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(RegistrationEndpoints));
