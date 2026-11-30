@@ -12,6 +12,22 @@ public interface IUserRepository
     /// <summary>Loads a user by id, or <c>null</c> when none exists.</summary>
     Task<User?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The names and countries of many players at once (a leaderboard's), by id; unknown ids are left out. Stores that
+    /// can should answer in one query; this default asks one by one.
+    /// </summary>
+    async Task<IReadOnlyDictionary<int, UserName>> GetNamesAsync(IReadOnlyCollection<int> ids, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var names = new Dictionary<int, UserName>();
+        foreach (var id in ids.Distinct())
+        {
+            if (await GetByIdAsync(id, cancellationToken).ConfigureAwait(false) is { } user)
+                names[id] = new UserName(user.Id, user.Username, user.Country);
+        }
+        return names;
+    }
+
     /// <summary>Loads a user by exact username (case-insensitive), or <c>null</c>.</summary>
     Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default);
 
@@ -43,3 +59,6 @@ public interface IUserRepository
     /// </summary>
     Task UpdateCountryAsync(int userId, string country, CancellationToken cancellationToken = default);
 }
+
+/// <summary>A player's name and country (two letters, as <see cref="User.Country"/>).</summary>
+public sealed record UserName(int Id, string Username, string Country);

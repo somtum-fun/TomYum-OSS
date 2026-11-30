@@ -30,6 +30,20 @@ public sealed class OsuWebUserRepository : IUserRepository
         return row is null ? null : await ToDomainAsync(row, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Names and countries in one query (the leaderboards' rows), instead of three queries a player.</summary>
+    public async Task<IReadOnlyDictionary<int, UserName>> GetNamesAsync(IReadOnlyCollection<int> ids, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.Where(id => id > 0).Distinct().Select(id => (uint)id).ToList();
+        if (wanted.Count == 0)
+            return new Dictionary<int, UserName>();
+        var rows = await _db.Users.AsNoTracking()
+            .Where(u => wanted.Contains(u.UserId))
+            .Select(u => new { u.UserId, u.Username, u.CountryAcronym })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return rows.ToDictionary(r => (int)r.UserId, r => new UserName((int)r.UserId, r.Username, OsuWebAccounts.FromOsuWebCountry(r.CountryAcronym)));
+    }
+
     public async Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(username);

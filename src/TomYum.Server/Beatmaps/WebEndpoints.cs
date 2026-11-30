@@ -165,12 +165,16 @@ public static class WebEndpoints
         // (bancho.py's leaderboard_value), matching the pp-based ranking.
         var showPp = GameMode.UsesPpLeaderboard(gameMode);
 
+        // Everyone's name in one query (not three a row); online players' come from their sessions.
+        var names = await NamesAsync(board.Select(s => s.UserId).Concat(personalBest is null ? [] : [personalBest.UserId]).ToArray(),
+            users, registry, cancellationToken).ConfigureAwait(false);
+        string Named(int userId) => names.TryGetValue(userId, out var name) ? name : userId.ToString(CultureInfo.InvariantCulture);
         // getscores2 and 3 have no personal best line.
         if (version is 0 or >= 4)
         {
             if (personalBest is not null)
             {
-                var pbUsername = await GetUsernameAsync(personalBest.UserId, users, registry, cancellationToken).ConfigureAwait(false);
+                var pbUsername = Named(personalBest.UserId);
                 var pbRank = board.TakeWhile(s => s.Id != personalBest.Id).Count() + 1;
                 var pbHasReplay = File.Exists(Path.Combine(replayDirFull, $"{personalBest.Id}.osr"));
                 sb.AppendLine(FormatScoreLine(personalBest, pbUsername, pbRank, pbHasReplay, showPp, formatVersion));
@@ -184,7 +188,7 @@ public static class WebEndpoints
         for (var i = 0; i < board.Count; i++)
         {
             var s = board[i];
-            var username = await GetUsernameAsync(s.UserId, users, registry, cancellationToken).ConfigureAwait(false);
+            var username = Named(s.UserId);
             if (version is 2 or 3)
             {
                 sb.AppendLine(FormatOldestScoreLine(s, username, showPp));
@@ -389,19 +393,14 @@ public static class WebEndpoints
                 return await scores.GetLeaderboardAsync(md5, gameMode, 50, viewerId, new LeaderboardFilter(UserIds: [.. friends, friendsOf], StableOnly: true), cancellationToken).ConfigureAwait(false);
             case CountryBoard when viewerId is { } countryOf
                 && await users.GetByIdAsync(countryOf, cancellationToken).ConfigureAwait(false) is { Country: { Length: > 0 } country } && country != "xx":
-                // Scores don't carry a country: take a deep board and keep the viewer's countrymen.
-                var countrymen = new List<Score>();
-                foreach (var score in await scores.GetLeaderboardAsync(md5, gameMode, 1000, viewerId, new LeaderboardFilter(StableOnly: true), cancellationToken).ConfigureAwait(false))
-                {
-                    if (await users.GetByIdAsync(score.UserId, cancellationToken).ConfigureAwait(false) is { } player
-                        && string.Equals(player.Country, country, StringComparison.OrdinalIgnoreCase))
-                    {
-                        countrymen.Add(score);
-                        if (countrymen.Count == 50)
-                            break;
-                    }
-                }
-                return countrymen;
+                // Scores don't carry a country: take a deep board and keep the viewer's countrymen (their
+                // countries asked all at once, not a player at a time).
+                var deep = await scores.GetLeaderboardAsync(md5, gameMode, 1000, viewerId, new LeaderboardFilter(StableOnly: true), cancellationToken).ConfigureAwait(false);
+                var countries = await users.GetNamesAsync(deep.Select(s => s.UserId).ToArray(), cancellationToken).ConfigureAwait(false);
+                return deep
+                    .Where(s => countries.TryGetValue(s.UserId, out var player) && string.Equals(player.Country, country, StringComparison.OrdinalIgnoreCase))
+                    .Take(50)
+                    .ToList();
             default:
                 return await scores.GetLeaderboardAsync(md5, gameMode, 50, viewerId, new LeaderboardFilter(StableOnly: true), cancellationToken).ConfigureAwait(false);
         }
@@ -474,16 +473,24 @@ public static class WebEndpoints
         return Results.File(File.OpenRead(path), "application/octet-stream", $"{scoreId}.osr");
     }
 
-    private static async Task<string> GetUsernameAsync(int userId, IUserRepository users, PlayerRegistry registry, CancellationToken ct)
+    // The names shown on a board: an online player's from their session, the rest asked of the store at once.
+    private static async Task<Dictionary<int, string>> NamesAsync(IReadOnlyCollection<int> userIds, IUserRepository users, PlayerRegistry registry, CancellationToken ct)
     {
-        var online = registry.GetByUserId(userId);
-        if (online is not null)
+        var names = new Dictionary<int, string>();
+        var offline = new List<int>();
+        foreach (var userId in userIds.Distinct())
         {
-            return online.Presence.Username;
+            if (registry.GetByUserId(userId) is { } online)
+                names[userId] = online.Presence.Username;
+            else
+                offline.Add(userId);
         }
-
-        var user = await users.GetByIdAsync(userId, ct).ConfigureAwait(false);
-        return user?.Username ?? userId.ToString(CultureInfo.InvariantCulture);
+        if (offline.Count > 0)
+        {
+            foreach (var (id, name) in await users.GetNamesAsync(offline, ct).ConfigureAwait(false))
+                names[id] = name.Username;
+        }
+        return names;
     }
 
     internal static string FormatScoreLine(Score s, string username, int rank, bool hasReplay, bool showPp, int formatVersion = 4)
