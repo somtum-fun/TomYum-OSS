@@ -51,7 +51,7 @@ public sealed class WebsiteLeadersTests : OsuWebDatabaseTest
     }
 
     [MySqlFact]
-    public async Task FirstPlaces_LeaveOutRelaxAndAutopilot()
+    public async Task FirstPlaces_LeaveOutRelaxAutopilotAndHeldPlays()
     {
         await NewTomYumContextAsync();
         var users = new OsuWebUserRepository(NewOsuWebContext());
@@ -65,6 +65,9 @@ public sealed class WebsiteLeadersTests : OsuWebDatabaseTest
         var nomod = await InsertAsync(vanilla, 200, total: 800_000, legacyTotal: 0, stable: false, data: """{"mods":[],"statistics":{"great":300}}""");
         await InsertAsync(relax, 200, total: 990_000, legacyTotal: 0, stable: false, data: """{"mods":[{"acronym":"DT"},{"acronym":"RX"}],"statistics":{"great":300}}""");
         await InsertAsync(autopilot, 200, total: 970_000, legacyTotal: 0, stable: false, data: """{"mods":[{"acronym":"AP"}],"statistics":{"great":300}}""");
+        // A play held for staff review is unranked: not a first place either.
+        var held = await InsertAsync(relax, 200, total: 999_000, legacyTotal: 0, stable: false, data: """{"mods":[],"statistics":{"great":300}}""");
+        await ExecuteAsync($"UPDATE scores SET ranked = 0, pp = NULL WHERE id = {held}");
 
         await new OsuWebLeaders(NewOsuWebContext()).RebuildAsync();
 
