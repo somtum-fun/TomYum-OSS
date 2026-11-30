@@ -302,6 +302,9 @@ builder.Services.Configure<DirectOptions>(builder.Configuration.GetSection(Direc
 builder.Services.Configure<TomYum.Server.Bancho.ClientVerificationOptions>(builder.Configuration.GetSection(TomYum.Server.Bancho.ClientVerificationOptions.Section));
 // Old builds patched for a server prove it at login and with each score (docs/old-clients.md); off without a secret.
 builder.Services.Configure<TomYum.Server.Anticheat.OldClientProofOptions>(builder.Configuration.GetSection(TomYum.Server.Anticheat.OldClientProofOptions.Section));
+// The pp line a play may reach before staff see it.
+builder.Services.Configure<ScoreSanityOptions>(builder.Configuration.GetSection(ScoreSanityOptions.Section));
+builder.Services.AddSingleton<ServerTopPp>();
 builder.Services.AddHttpClient(DirectEndpoints.HttpClientName, http =>
 {
     http.Timeout = TimeSpan.FromSeconds(15);

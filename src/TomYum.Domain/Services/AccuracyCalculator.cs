@@ -16,32 +16,38 @@ namespace TomYum.Domain.Services;
 public static class AccuracyCalculator
 {
     /// <summary>
-    /// Computes accuracy for the given mode and hit counts.
-    /// Returns 0 when there are no scoreable objects.
+    /// Computes accuracy for the given mode and hit counts, in [0, 1].
+    /// Returns 0 when there are no scoreable objects. Counts are summed as longs and a negative count reads as 0, so
+    /// made-up counts can't overflow into an accuracy above 100% (or below 0).
     /// </summary>
-    public static double Compute(int mode, int n300, int n100, int n50, int ngeki, int nkatu, int nmiss) =>
-        mode switch
+    public static double Compute(int mode, int n300, int n100, int n50, int ngeki, int nkatu, int nmiss)
+    {
+        long c300 = Math.Max(0, n300), c100 = Math.Max(0, n100), c50 = Math.Max(0, n50),
+            geki = Math.Max(0, ngeki), katu = Math.Max(0, nkatu), miss = Math.Max(0, nmiss);
+        var accuracy = mode switch
         {
             // osu! standard
-            0 => (n300 + n100 + n50 + nmiss) is var t && t > 0
-                ? (n300 * 300.0 + n100 * 100.0 + n50 * 50.0) / (t * 300.0)
+            0 => (c300 + c100 + c50 + miss) is var t && t > 0
+                ? (c300 * 300.0 + c100 * 100.0 + c50 * 50.0) / (t * 300.0)
                 : 0.0,
 
             // taiko — drum roll ticks (ngeki/nkatu → LargeBonus) are NOT in the denominator
-            1 => (n300 + n100 + nmiss) is var t && t > 0
-                ? (n300 + n100 * 0.5) / t
+            1 => (c300 + c100 + miss) is var t && t > 0
+                ? (c300 + c100 * 0.5) / t
                 : 0.0,
 
             // catch — nkatu = SmallTickMiss (missed tiny droplets), counted in denominator only
-            2 => (n300 + n100 + n50 + nkatu + nmiss) is var t && t > 0
-                ? (double)(n300 + n100 + n50) / t
+            2 => (c300 + c100 + c50 + katu + miss) is var t && t > 0
+                ? (double)(c300 + c100 + c50) / t
                 : 0.0,
 
             // mania — ngeki = MAX/rainbow-300 (Perfect), nkatu = 200 (Good)
-            3 => (ngeki + n300 + nkatu + n100 + n50 + nmiss) is var t && t > 0
-                ? (ngeki * 300.0 + n300 * 300.0 + nkatu * 200.0 + n100 * 100.0 + n50 * 50.0) / (t * 300.0)
+            3 => (geki + c300 + katu + c100 + c50 + miss) is var t && t > 0
+                ? (geki * 300.0 + c300 * 300.0 + katu * 200.0 + c100 * 100.0 + c50 * 50.0) / (t * 300.0)
                 : 0.0,
 
             _ => 0.0,
         };
+        return Math.Clamp(accuracy, 0.0, 1.0);
+    }
 }

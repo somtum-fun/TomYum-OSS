@@ -311,7 +311,7 @@ public static class ScoreSubmissionEndpoint
 
         // Autoplay, Cinema and mods osu! won't pick together. Nightcore and Perfect come with Double Time and Sudden Death.
         mods = ScoreChecks.NormalizeMods(mods);
-        if (ScoreChecks.ModsProblem(mods) is { } modsProblem)
+        if (ScoreChecks.ModsProblem(mods, mode) is { } modsProblem)
         {
             logger.LogWarning("Score submission rejected: {Problem} in '{Username}''s mods ({Mods})", modsProblem, usernameFromScore, mods);
             return Rejected();

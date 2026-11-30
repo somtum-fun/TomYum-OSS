@@ -26,16 +26,33 @@ public sealed class RoutingPerformanceCalculator : IPerformanceCalculator, IAccu
         _log = log;
     }
 
-    public Task<double> CalculateAsync(PerformanceRequest request, CancellationToken cancellationToken = default)
+    public async Task<double> CalculateAsync(PerformanceRequest request, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var gameMode = GameMode.FromLegacyMods(request.RulesetId, request.Mods);
         var backend = ResolveBackendName(gameMode);
 
         _log.LogDebug("pp route: {ShortName} (gamemode {GameMode}) -> backend '{Backend}'",
             GameMode.ToShortName(gameMode), gameMode, backend);
 
-        return _registry.Resolve(backend).CalculateAsync(ForPp(request), cancellationToken);
+        return Safe(await _registry.Resolve(backend).CalculateAsync(ForPp(request), cancellationToken).ConfigureAwait(false), request, backend);
     }
+
+    /// <summary>
+    /// A backend's pp as stored: NaN, infinite or negative (a calculator fault, or a play no formula expected) is
+    /// recorded as 0, never written to a score or summed into a total.
+    /// </summary>
+    internal double Safe(double pp, PerformanceRequest request, string backend)
+    {
+        if (IsUsable(pp))
+            return pp;
+        _log.LogWarning("pp backend '{Backend}' gave {Pp} for beatmap {BeatmapId} ruleset {Ruleset} mods {Mods}; recording 0 pp",
+            backend, pp, request.BeatmapId, request.RulesetId, request.Mods);
+        return 0;
+    }
+
+    /// <summary>Whether a pp value can be stored and summed: finite and not negative.</summary>
+    public static bool IsUsable(double pp) => double.IsFinite(pp) && pp >= 0;
 
     public Task<IReadOnlyList<double>?> ForAccuraciesAsync(int beatmapId, int rulesetId, int mods, IReadOnlyList<double> accuracies, CancellationToken cancellationToken = default) =>
         _registry.Resolve(ResolveBackendName(GameMode.FromLegacyMods(rulesetId, mods))) is IAccuracyPerformance backend

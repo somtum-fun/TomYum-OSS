@@ -17,6 +17,10 @@ COPY TomYumRankedMods.cs Helpers/TomYumRankedMods.cs
 # pp: every mod has to be ranked, osu!'s way or ours.
 RUN grep -q 'return modsToCheck.All(m => m.Ranked);' Processors/ScorePerformanceProcessor.cs \
     && sed -i 's/return modsToCheck.All(m => m.Ranked);/return modsToCheck.All(global::osu.Server.Queues.ScoreStatisticsProcessor.Helpers.TomYumRankedMods.IsRanked);/' Processors/ScorePerformanceProcessor.cs
+# pp the calculator can't stand behind (NaN, infinite, negative) is never written: the score keeps no pp, as
+# when its mods don't give any (MySQL can't store NaN; a total would be poisoned).
+RUN grep -q '            if (performanceAttributes == null)$' Processors/ScorePerformanceProcessor.cs \
+    && sed -i 's/^            if (performanceAttributes == null)$/            if (performanceAttributes == null || !double.IsFinite(performanceAttributes.Total) || performanceAttributes.Total < 0)/' Processors/ScorePerformanceProcessor.cs
 # Medals: unranked mods count as difficulty reduction there.
 RUN grep -q 'if (!mod.Ranked)' Helpers/MedalHelpers.cs \
     && sed -i 's/if (!mod.Ranked)/if (!TomYumRankedMods.IsRanked(mod))/' Helpers/MedalHelpers.cs

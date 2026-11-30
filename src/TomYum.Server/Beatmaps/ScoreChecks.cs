@@ -17,6 +17,12 @@ public static class ScoreChecks
 
     private const Mods KeyMods = Mods.Key1 | Mods.Key2 | Mods.Key3 | Mods.Key4 | Mods.Key5 | Mods.Key6 | Mods.Key7 | Mods.Key8 | Mods.Key9;
 
+    /// <summary>
+    /// More of any one judgement (or combo) than any map has: osu!'s longest marathons have tens of thousands of
+    /// objects, catch's droplets a few hundred thousand. Far below int's range, so sums of counts can't overflow.
+    /// </summary>
+    public const int MaxCount = 10_000_000;
+
     /// <summary>Why the score's own numbers can't be a play (negative, an unknown mode or grade), or null.</summary>
     /// <param name="mode">The ruleset (0 osu!, 1 taiko, 2 catch, 3 mania).</param>
     /// <param name="counts">300s, 100s, 50s, gekis, katus and misses.</param>
@@ -31,6 +37,12 @@ public static class ScoreChecks
             return "a negative hit count";
         if (score < 0 || maxCombo < 0)
             return "a negative score or combo";
+        // stable keeps the score in an int.
+        if (score > int.MaxValue)
+            return string.Create(CultureInfo.InvariantCulture, $"a score of {score}");
+        if (counts.N300 > MaxCount || counts.N100 > MaxCount || counts.N50 > MaxCount || counts.Geki > MaxCount || counts.Katu > MaxCount || counts.Miss > MaxCount
+            || maxCombo > MaxCount)
+            return "a hit count or combo no map has";
         if (!Grades.Contains(grade))
             return $"grade '{grade}'";
         return null;
@@ -47,10 +59,29 @@ public static class ScoreChecks
         return mods;
     }
 
+    /// <summary>Why no score in <paramref name="mode"/> can have these mods (see <see cref="ModsProblem(int)"/>; also mods the mode has no use for), or null.</summary>
+    /// <param name="mods">The score's mods, after <see cref="NormalizeMods"/>.</param>
+    /// <param name="mode">The ruleset (0 osu!, 1 taiko, 2 catch, 3 mania).</param>
+    public static string? ModsProblem(int mods, int mode)
+    {
+        if (ModsProblem(mods) is { } problem)
+            return problem;
+        var m = (Mods)mods;
+        // osu! offers no Relax in mania and Autopilot only in osu! (they'd make rx!mania / ap!taiko… boards).
+        if (mode == 3 && m.HasFlag(Mods.Relax))
+            return "Relax in mania";
+        if (mode != 0 && m.HasFlag(Mods.Autopilot))
+            return "Autopilot outside osu!";
+        return null;
+    }
+
     /// <summary>Why no score can have these mods (Autoplay, Cinema, or ones osu! won't pick together), or null.</summary>
     /// <param name="mods">The score's mods, after <see cref="NormalizeMods"/>.</param>
     public static string? ModsProblem(int mods)
     {
+        // Bit 31 is no mod.
+        if (mods < 0)
+            return "an unknown mod";
         var m = (Mods)mods;
         if ((m & (Mods.Autoplay | Mods.Cinema)) != 0)
             return "Autoplay or Cinema";
