@@ -164,7 +164,7 @@ public sealed class IpCountryUpdater : BackgroundService
             {
                 return;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "GeoIP: updating the country database failed; trying again tomorrow.");
             }

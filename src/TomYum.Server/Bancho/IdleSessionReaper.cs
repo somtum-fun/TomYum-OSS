@@ -37,7 +37,15 @@ public sealed class IdleSessionReaper : BackgroundService
             foreach (var player in Idle(_players.AllSessions, DateTimeOffset.UtcNow).ToList())
             {
                 _logger.LogInformation("{Username} (id {UserId}) stopped polling; logged out.", player.Presence.Username, player.UserId);
-                await SessionEnd.LogOutAsync(player, _services, _logger).ConfigureAwait(false);
+                try
+                {
+                    await SessionEnd.LogOutAsync(player, _services, _logger).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    // One session that won't log out cleanly (a Redis or database fault) must not stop the reaper for all.
+                    _logger.LogWarning(ex, "Couldn't log out {Username} (id {UserId}) cleanly; trying again next round.", player.Presence.Username, player.UserId);
+                }
             }
         }
     }

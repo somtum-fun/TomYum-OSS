@@ -86,7 +86,18 @@ public sealed class TcpBanchoServer : BackgroundService
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                var client = await listener.AcceptTcpClientAsync(stoppingToken).ConfigureAwait(false);
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync(stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SocketException or IOException && !stoppingToken.IsCancellationRequested)
+                {
+                    // A failed accept (out of file handles under load, a reset mid-handshake) mustn't stop the listener for good.
+                    _logger.LogWarning(ex, "Couldn't accept a connection; going on in a second.");
+                    await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken).ConfigureAwait(false);
+                    continue;
+                }
                 var address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address is { } remote
                     ? remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote
                     : IPAddress.None;
