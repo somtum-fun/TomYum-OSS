@@ -5,8 +5,13 @@
 # wait for TomYum's import before they're processed (TomYumRelaxWait.cs). See docs/lazer.md.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build-env
 ARG PROCESSOR_REPO=https://github.com/ppy/osu-queue-score-statistics
-ARG PROCESSOR_REF=c0a0c3a4da67281c3ed549fbef3505ff77d64d99
-RUN git clone "$PROCESSOR_REPO" /src && git -C /src checkout "$PROCESSOR_REF"
+ARG PROCESSOR_REF=d357bb0f03f2a1d93f3d84b59662b197975e64f0
+# The game packages, pinned: the server and the players' lazer clients should move to a new release together. ppy's
+# processor may be on a newer one (2026.1124.0 changes the legacy max-score estimate, dac23f461e).
+ARG OSU_GAME_VERSION=2026.1026.0
+RUN git clone "$PROCESSOR_REPO" /src && git -C /src checkout "$PROCESSOR_REF" \
+    && find /src -name '*.csproj' -exec sed -i -E "s/(Include=\"ppy\.osu\.Game(\.Rulesets\.[A-Za-z]+)?\" Version=\")[^\"]+\"/\1$OSU_GAME_VERSION\"/" {} + \
+    && grep -q "Include=\"ppy.osu.Game\" Version=\"$OSU_GAME_VERSION\"" /src/osu.Server.Queues.ScoreStatisticsProcessor/osu.Server.Queues.ScoreStatisticsProcessor.csproj
 WORKDIR /src/osu.Server.Queues.ScoreStatisticsProcessor
 COPY TomYumRankedMods.cs Helpers/TomYumRankedMods.cs
 # pp: every mod has to be ranked, osu!'s way or ours.
@@ -31,8 +36,8 @@ RUN grep -q 'throw new ProcessingAbortedException("Score is missing total score 
 # Global ranks the way TomYum works them out: visible players only, and the rankings' inactivity rule
 # (TomYumRankIndex.cs, TOMYUM_RANKING_INACTIVE_DAYS).
 COPY TomYumRankIndex.cs Helpers/TomYumRankIndex.cs
-RUN grep -q 'userStats.rank_score_index = await getUserRankScoreIndex(userStats, connection, transaction, dbInfo);' Processors/UserTotalPerformanceProcessor.cs \
-    && sed -i 's/userStats.rank_score_index = await getUserRankScoreIndex(userStats, connection, transaction, dbInfo);/userStats.rank_score_index = await global::osu.Server.Queues.ScoreStatisticsProcessor.Helpers.TomYumRankIndex.GetAsync(userStats, dbInfo.UserStatsTable, connection, transaction);/' Processors/UserTotalPerformanceProcessor.cs
+RUN grep -q 'userStats.rank_score_index = await getUserRankScoreIndex(rankScoreBefore, userStats, connection, transaction, dbInfo);' Processors/UserTotalPerformanceProcessor.cs \
+    && sed -i 's/userStats.rank_score_index = await getUserRankScoreIndex(rankScoreBefore, userStats, connection, transaction, dbInfo);/userStats.rank_score_index = await global::osu.Server.Queues.ScoreStatisticsProcessor.Helpers.TomYumRankIndex.GetAsync(userStats, dbInfo.UserStatsTable, connection, transaction);/' Processors/UserTotalPerformanceProcessor.cs
 # ppy.osu.Game brings MessagePack 3.1.7: 3.1.9 fixes a denial of service (CVE-2026-92707), 3.1.10 a ReDoS.
 RUN dotnet add package MessagePack --version 3.1.12
 # MySqlConnector 2.6.1 fixes a password leak in zero-configuration TLS (GHSA-473q-m89c-ghf8). AutoMapper stays on osu.Game's 13.0.1 (MIT), as in TomYum.
