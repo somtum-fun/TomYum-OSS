@@ -98,6 +98,21 @@ public sealed class ModerationDatabaseTests : OsuWebDatabaseTest
     }
 
     [MySqlFact]
+    public async Task RemovingAScore_ForAnotherUser_LeavesItAlone()
+    {
+        await using var tomyum = await NewTomYumContextAsync();
+        var staffBest = Play(7, 1, 1_000_000, pp: 300);
+        await AddScoresAsync(tomyum, staffBest);
+
+        // The panel names the user it may moderate (3): someone else's score (7's) isn't found.
+        Assert.Null(await NewModeration(tomyum).RemoveAsync(staffBest.Id, 5, "x", userId: 3));
+        Assert.Equal(ScoreStatus.Best, (await tomyum.Scores.AsNoTracking().SingleAsync()).Status);
+        Assert.Empty(await new StaffLogRepository(tomyum).ListAsync(new StaffLogQuery()));
+
+        Assert.Equal(1, (await NewModeration(tomyum).RemoveAsync(staffBest.Id, 5, "x", userId: 7))!.Removed);
+    }
+
+    [MySqlFact]
     public async Task Wipe_RemovesOneModeOrEverything_AndTheWebsiteCopies()
     {
         await using var tomyum = await NewTomYumContextAsync();

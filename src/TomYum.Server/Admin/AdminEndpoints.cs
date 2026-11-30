@@ -106,8 +106,9 @@ public static class AdminEndpoints
             Results.Ok(await scores.WipeAsync(userId, request.Mode, ActorId(context), request.Reason, request.After, cancellationToken).ConfigureAwait(false)));
         // Every score's pp again (after a pp algorithm update): same as a status change does per map.
         admin.MapPost("/scores/recalculate", RecalculateAllScoresAsync);
-        admin.MapDelete("/scores/{scoreId:long}", async (long scoreId, string? reason, ScoreModeration scores, HttpContext context, CancellationToken cancellationToken) =>
-            await scores.RemoveAsync(scoreId, ActorId(context), reason, cancellationToken).ConfigureAwait(false) is { } result ? Results.Ok(result) : Results.NotFound());
+        // userId: the user the panel checked it may moderate; a score of anyone else's is "not found".
+        admin.MapDelete("/scores/{scoreId:long}", async (long scoreId, string? reason, int? userId, ScoreModeration scores, HttpContext context, CancellationToken cancellationToken) =>
+            await scores.RemoveAsync(scoreId, ActorId(context), reason, userId, cancellationToken).ConfigureAwait(false) is { } result ? Results.Ok(result) : Results.NotFound());
         admin.MapPost("/scores/restore", RestoreScoreAsync);
         // Replay of a website score (osu-web's replay download fetches it from here).
         admin.MapGet("/replays/website-score/{osuWebScoreId:long}", async (long osuWebScoreId, OsuWebScoreMirror mirror, IConfiguration configuration, CancellationToken cancellationToken) =>

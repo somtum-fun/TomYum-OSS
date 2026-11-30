@@ -88,11 +88,14 @@ public sealed class ScoreModeration
         return await DescribeAsync(page, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Removes one score; null when it doesn't exist.</summary>
-    public async Task<ScoreRemovalResult?> RemoveAsync(long scoreId, int actorId, string? reason, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Removes one score; null when it doesn't exist, or isn't <paramref name="userId"/>'s when one is given (the
+    /// panel checks it may moderate that user, so the score must be theirs).
+    /// </summary>
+    public async Task<ScoreRemovalResult?> RemoveAsync(long scoreId, int actorId, string? reason, int? userId = null, CancellationToken cancellationToken = default)
     {
         var score = await _db.Scores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == scoreId, cancellationToken).ConfigureAwait(false);
-        if (score is null)
+        if (score is null || (userId is { } owner && score.UserId != owner))
             return null;
 
         var described = (await DescribeAsync([score], cancellationToken).ConfigureAwait(false))[0];
