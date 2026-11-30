@@ -35,6 +35,31 @@ fi
 compose() { "${DOCKER[@]}" compose "$@"; }
 artisan() { compose run --rm -T artisan "$@" </dev/null; }
 
+# Leaderboards read the search alias `scores`. The score indexer makes its index (scores_<SCHEMA>) but only a full
+# reindex points the alias at it, so a new server's leaderboards would all fail ("no such index [scores]"). Point it
+# once the index is there; nothing changes when the alias already exists.
+search_alias() {
+	local schema auth=() es="http://localhost:9200"
+	schema=$(compose config --format json 2>/dev/null | sed -n 's/.*"SCHEMA": *"\([0-9]*\)".*/\1/p' | head -n 1)
+	schema=${schema:-1}
+	[[ -n "$(env_get ES_PASSWORD)" ]] && auth=(-u "elastic:$(env_get ES_PASSWORD)")
+	es_curl() { compose exec -T elasticsearch curl -fsS -o /dev/null "${auth[@]}" "$@" </dev/null 2>/dev/null; }
+	echo -n "  search: waiting for scores_$schema"
+	for _ in $(seq 1 30); do
+		es_curl "$es/scores_$schema" && break
+		echo -n "."; sleep 2
+	done
+	echo
+	if es_curl "$es/_alias/scores"; then
+		echo "  search: the scores alias is there"
+	elif es_curl -XPOST "$es/_aliases" -H 'Content-Type: application/json' \
+		-d "{\"actions\":[{\"add\":{\"index\":\"scores_$schema\",\"alias\":\"scores\"}}]}"; then
+		echo "  search: pointed the scores alias at scores_$schema"
+	else
+		warn "search: couldn't point the scores alias at scores_$schema yet (no index?). Leaderboards fail until it is: run ./setup.sh again once a score is in."
+	fi
+}
+
 # .env helpers: read a value; set one only when it's empty (or missing).
 env_get() { sed -n "s/^$1=//p" .env | tail -n 1; }
 env_fill() {
@@ -235,6 +260,7 @@ fi
 step "7. Starting"
 compose up -d
 artisan tomyum:es-ensure
+search_alias
 echo -n "  waiting for TomYum"
 for _ in $(seq 1 60); do
 	compose logs server 2>/dev/null | grep -q "Now listening on" && break
