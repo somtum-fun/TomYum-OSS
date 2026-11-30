@@ -149,6 +149,27 @@ public sealed class OnlinePlayer
     }
 
     private bool _queueOverflowed;
+    private bool _queueReleased;
+
+    /// <summary>
+    /// The most all sessions' outbound queues may hold together (default a quarter of the memory this process may use,
+    /// <c>Bancho:MaxQueuedMegabytesTotal</c>). One session's cap alone isn't enough: thousands of sessions falling behind
+    /// at once (a chat flood) can each hold <see cref="MaxQueuedBytes"/>. Past it, sessions already behind by
+    /// <see cref="SlowQueueBytes"/> or more are ended as if their own queue overflowed; sessions keeping up still get
+    /// everything.
+    /// </summary>
+    public static long TotalQueueBudget { get; set; } = DefaultTotalQueueBudget();
+
+    /// <summary>A queue this size (256 KB) is a session falling behind: the first to go when <see cref="TotalQueueBudget"/> is used up.</summary>
+    public const int SlowQueueBytes = 256 * 1024;
+
+    private static long s_totalQueued;
+
+    /// <summary>Bytes waiting in all sessions' outbound queues.</summary>
+    public static long TotalQueuedBytes => Interlocked.Read(ref s_totalQueued);
+
+    private static long DefaultTotalQueueBudget() =>
+        Math.Max(64L * 1024 * 1024, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 4);
 
     /// <summary>The player's chat messages (<see cref="ChatLimits"/>).</summary>
     public RateLimit ChatRate { get; } = new(ChatLimits.MessagesPerWindow, ChatLimits.Window);
@@ -161,16 +182,17 @@ public sealed class OnlinePlayer
     {
         lock (_queueLock)
         {
-            if (_queueOverflowed)
+            if (_queueOverflowed || _queueReleased)
                 return;
-            if (_outbound.Count + framedPackets.Length > MaxQueuedBytes)
+            if (_outbound.Count + framedPackets.Length > MaxQueuedBytes
+                || (_outbound.Count >= SlowQueueBytes && TotalQueuedBytes + framedPackets.Length > TotalQueueBudget))
             {
                 _queueOverflowed = true;
-                _outbound.Clear();
-                _outbound.TrimExcess();
+                DropQueueLocked();
                 return;
             }
             _outbound.AddRange(framedPackets);
+            Interlocked.Add(ref s_totalQueued, framedPackets.Length);
         }
     }
 
@@ -214,9 +236,32 @@ public sealed class OnlinePlayer
             }
 
             var bytes = _outbound.ToArray();
+            Interlocked.Add(ref s_totalQueued, -_outbound.Count);
             _outbound.Clear();
+            if (_outbound.Capacity > SlowQueueBytes)
+                _outbound.TrimExcess(); // a burst's buffer isn't kept for the rest of the session
             return bytes;
         }
+    }
+
+    /// <summary>
+    /// The session is gone (logged out, reaped or replaced by a new login): what's queued is dropped, and nothing more is
+    /// queued for it, even by code still holding it (a channel's member list, a room) for a moment.
+    /// </summary>
+    public void ReleaseQueue()
+    {
+        lock (_queueLock)
+        {
+            _queueReleased = true;
+            DropQueueLocked();
+        }
+    }
+
+    private void DropQueueLocked()
+    {
+        Interlocked.Add(ref s_totalQueued, -_outbound.Count);
+        _outbound.Clear();
+        _outbound.TrimExcess();
     }
 
     /// <summary>A snapshot of the channel names this player has joined.</summary>

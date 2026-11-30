@@ -92,6 +92,7 @@ public sealed class PlayerRegistry
         {
             _byToken.TryRemove(existing.Token, out _);
             _byName.TryRemove(new KeyValuePair<string, OnlinePlayer>(existing.Presence.Username, existing));
+            existing.ReleaseQueue();
         }
 
         var token = NewToken();
@@ -119,6 +120,7 @@ public sealed class PlayerRegistry
     {
         if (_byToken.TryRemove(token, out var player))
         {
+            player.ReleaseQueue();
             if (player.IsTournamentClient)
             {
                 lock (_tournamentGate)

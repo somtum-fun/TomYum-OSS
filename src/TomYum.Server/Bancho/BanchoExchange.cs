@@ -32,7 +32,8 @@ public static class BanchoExchange
         {
             var log = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(BanchoExchange))
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
-            log.LogWarning("Ended user {UserId}'s session: more than {Limit} bytes were waiting for it.", player.UserId, OnlinePlayer.MaxQueuedBytes);
+            log.LogWarning("Ended user {UserId}'s session: it fell too far behind (over {Limit} bytes waiting, or over {Slow} while all sessions' queues were past {Total} MB).",
+                player.UserId, OnlinePlayer.MaxQueuedBytes, OnlinePlayer.SlowQueueBytes, OnlinePlayer.TotalQueueBudget / (1024 * 1024));
             await SessionEnd.LogOutAsync(player, services, log).ConfigureAwait(false);
             var restart = new BanchoPacketWriter(32).WritePacket(ServerPacketId.Restart, w => w.WriteInt32(0)).ToArray();
             return LegacyPackets.Outgoing(restart, player.Build);

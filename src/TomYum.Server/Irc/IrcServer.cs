@@ -20,8 +20,11 @@ public sealed class IrcOptions
     /// <summary>With website accounts: the account settings page where players make their IRC key.</summary>
     public string? KeyPageUrl { get; set; }
 
-    /// <summary>How many connections one address may have open at once (a player needs one; a few bots more).</summary>
-    public int MaxConnectionsPerAddress { get; set; } = 5;
+    /// <summary>
+    /// How many connections one address may have open at once (a player needs one; a few bots more, and several players
+    /// can share one address behind carrier-grade NAT). Loopback and private addresses aren't limited.
+    /// </summary>
+    public int MaxConnectionsPerAddress { get; set; } = 16;
 }
 
 /// <summary>The connections open from each address, up to a limit.</summary>
@@ -97,7 +100,7 @@ public sealed class IrcServer : BackgroundService
                 var address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address is { } remote
                     ? remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote
                     : IPAddress.None;
-                if (!limit.TryAdd(address))
+                if (!TomYum.Server.Bancho.LoginIps.IsPrivate(address) && !limit.TryAdd(address))
                 {
                     _logger.LogInformation("IRC: refused a connection from {Address}: it has {Max} open already.", address, _options.MaxConnectionsPerAddress);
                     client.Dispose();
