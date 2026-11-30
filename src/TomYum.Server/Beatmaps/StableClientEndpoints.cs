@@ -50,6 +50,9 @@ public static partial class StableClientEndpoints
         app.MapGet("/release/update2.php", () => Results.Text(string.Empty, "text/plain")).RequireHost(hosts);
         app.MapGet("/release/patches.php", () => Results.Text(string.Empty, "text/plain")).RequireHost(hosts);
         app.MapGet("/release/update", () => Results.Text(string.Empty, "text/plain")).RequireHost(hosts);
+        // Old clients' menu title image (a seasonal logo ppy once served): none here. An empty 200 instead of a 404,
+        // which every legacy build logged as an error at start.
+        app.MapGet("/web/osu-title-image.php", () => Results.Text(string.Empty, "text/plain")).RequireHost(hosts);
         // The chat word filter (b639 on), fetched weekly when the player turns it on. Without the file the
         // client's chat stays on "Chat filter is updating...". Nothing is filtered here, but the list
         // can't be empty (the client may not save an empty download) or have an empty line (b639 would
