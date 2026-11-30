@@ -31,15 +31,28 @@ public sealed class BanchoPacketDispatcher
 
     private readonly FrozenDictionary<ClientPacketId, IClientPacketHandler> _handlers;
     private readonly ILogger<BanchoPacketDispatcher> _logger;
+    private readonly bool _enforceBudgets;
+    private readonly TimeProvider _time;
 
     /// <summary>Builds the dispatcher from every registered <see cref="IClientPacketHandler"/>.</summary>
+    /// <param name="handlers">The packet handlers.</param>
+    /// <param name="logger">The log.</param>
+    /// <param name="configuration">
+    /// <c>Bancho:PacketBudget:Enforce</c> (default true): false only logs packets over their
+    /// <see cref="PacketBudget"/> instead of dropping them.
+    /// </param>
+    /// <param name="time">The clock (tests give their own).</param>
     public BanchoPacketDispatcher(
         IEnumerable<IClientPacketHandler> handlers,
-        ILogger<BanchoPacketDispatcher> logger)
+        ILogger<BanchoPacketDispatcher> logger,
+        IConfiguration? configuration = null,
+        TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(handlers);
         _handlers = handlers.ToFrozenDictionary(h => h.PacketId);
         _logger = logger;
+        _enforceBudgets = configuration?.GetValue("Bancho:PacketBudget:Enforce", true) ?? true;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -58,6 +71,10 @@ public sealed class BanchoPacketDispatcher
 
         // Decode one packet's header + payload, then dispatch. The ref struct reader is fully
         // consumed before any await (it never crosses the handler call), so async handlers are safe.
+        // Presence changes are only worth their latest: of several in one request, just the last is run.
+        var lastAction = LastChangeActionOffset(body.Span);
+        var now = _time.GetUtcNow();
+
         var offset = 0;
         var count = 0;
         while (body.Length - offset >= PacketHeader.Size)
@@ -85,7 +102,19 @@ public sealed class BanchoPacketDispatcher
             }
 
             var payload = body.Slice(payloadStart, (int)payloadLength);
+            var packetOffset = offset;
             offset = payloadStart + (int)payloadLength;
+
+            if (id == ClientPacketId.ChangeAction && packetOffset != lastAction)
+                continue;
+            if (!player.PacketBudget.TryTake(id, now, out var firstRefusal))
+            {
+                if (firstRefusal)
+                    _logger.LogWarning("User {UserId} sent more {PacketId} packets than its budget ({Window} s){Action}.",
+                        player.UserId, id, PacketBudget.Window.TotalSeconds, _enforceBudgets ? "; dropped until the window passes" : " (log only)");
+                if (_enforceBudgets)
+                    continue;
+            }
 
             if (_handlers.TryGetValue(id, out var handler))
             {
@@ -109,6 +138,25 @@ public sealed class BanchoPacketDispatcher
 
         player.LastActivityUtc = DateTimeOffset.UtcNow;
         return response.Length == 0 ? [] : response.ToArray();
+    }
+
+    /// <summary>Where the request's last whole ChangeAction packet starts, or -1 when it has none.</summary>
+    internal static int LastChangeActionOffset(ReadOnlySpan<byte> body)
+    {
+        var last = -1;
+        var offset = 0;
+        var count = 0;
+        while (body.Length - offset >= PacketHeader.Size && ++count <= MaxPacketsPerRequest)
+        {
+            var header = ReadHeader(body.Slice(offset, PacketHeader.Size));
+            long end = offset + PacketHeader.Size + (long)header.Length;
+            if (header.Length > MaxPayloadBytes || end > body.Length)
+                break;
+            if (header.Id == ClientPacketId.ChangeAction)
+                last = offset;
+            offset = (int)end;
+        }
+        return last;
     }
 
     /// <summary>

@@ -415,6 +415,9 @@ builder.Services.AddSingleton<IClientPacketHandler, CantSpectateHandler>();
 
 builder.Services.AddSingleton<BanchoPacketDispatcher>();
 
+// Per-address limits on a few open endpoints that make work (AddressLimits).
+TomYum.Server.AddressLimits.AddAddressLimits(builder.Services);
+
 // Last.fm: players who connect it (account settings on the website) get their plays scrobbled.
 var lastFmOptions = new TomYum.Server.LastFm.LastFmOptions();
 builder.Configuration.GetSection(TomYum.Server.LastFm.LastFmOptions.SectionName).Bind(lastFmOptions);
@@ -635,6 +638,7 @@ if (databaseOptions.UseOsuWebAccounts)
 
 // Plugin-contributed HTTP routes (Session's frontend, etc.) — served before the bancho/web
 // endpoints; non-matching requests pass straight through.
+app.UseRateLimiter();
 app.UsePluginRoutes(app.Services.GetRequiredService<PluginRouteTable>());
 
 // Liveness probe for k8s/k3s.

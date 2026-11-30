@@ -30,6 +30,12 @@ public static partial class StableClientEndpoints
 
     internal static PerUserLimit ScreenshotLimit { get; } = new(ScreenshotsPerHour, TimeSpan.FromHours(1));
 
+    /// <summary>In-game comments one player may post a minute.</summary>
+    internal const int CommentsPerMinute = 10;
+
+    /// <summary>The in-game comments each player posts (<see cref="CommentsPerMinute"/>).</summary>
+    internal static PerUserLimit CommentLimit { get; } = new(CommentsPerMinute, TimeSpan.FromMinutes(1));
+
     public static void MapStableClient(this IEndpointRouteBuilder app, params string[] hosts)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -39,7 +45,7 @@ public static partial class StableClientEndpoints
         // Answers the client only needs to get (bancho.py answers these the same way).
         app.MapGet("/web/osu-markasread.php", HandleMarkAsReadAsync).RequireHost(hosts);
         app.MapPost("/web/osu-session.php", () => Results.Text(string.Empty, "text/plain")).RequireHost(hosts);
-        app.MapPost("/web/osu-error.php", HandleClientErrorAsync).RequireHost(hosts).DisableAntiforgery();
+        app.MapPost("/web/osu-error.php", HandleClientErrorAsync).RequireHost(hosts).DisableAntiforgery().RequireRateLimiting(AddressLimits.ClientErrors);
         app.MapGet("/web/check-updates.php", (HttpContext context) =>
             Results.Redirect("https://osu.ppy.sh/web/check-updates.php" + context.Request.QueryString.Value)).RequireHost(hosts);
         // An old build patched to ask here instead of osu!'s own check-updates (which lists today's official files, and
@@ -66,14 +72,14 @@ public static partial class StableClientEndpoints
         app.MapMethods("/web/coins.php", [HttpMethods.Get, HttpMethods.Post], () => Results.Text("0", "text/plain")).RequireHost(hosts).DisableAntiforgery();
 
         app.MapPost("/web/osu-getbeatmapinfo.php", HandleBeatmapInfoAsync).RequireHost(hosts);
-        app.MapGet("/web/maps/{filename}", HandleMapFileAsync).RequireHost(hosts);
+        app.MapGet("/web/maps/{filename}", HandleMapFileAsync).RequireHost(hosts).RequireRateLimiting(AddressLimits.MapFiles);
         app.MapGet("/web/osu-addfavourite.php", HandleAddFavouriteAsync).RequireHost(hosts);
         app.MapGet("/web/osu-getfavourites.php", HandleFavouritesAsync).RequireHost(hosts);
         app.MapGet("/web/osu-getfriends.php", HandleFriendsAsync).RequireHost(hosts);
         app.MapPost("/web/osu-comment.php", HandleCommentAsync).RequireHost(hosts).DisableAntiforgery();
         app.MapPost("/web/osu-screenshot.php", HandleScreenshotAsync).RequireHost(hosts).DisableAntiforgery();
         app.MapGet("/ss/{file}", HandleScreenshotFile).RequireHost(hosts);
-        app.MapPost("/difficulty-rating", HandleDifficultyRatingAsync).RequireHost(hosts);
+        app.MapPost("/difficulty-rating", HandleDifficultyRatingAsync).RequireHost(hosts).RequireRateLimiting(AddressLimits.StarRatings);
     }
 
     /// <summary>
@@ -347,6 +353,8 @@ public static partial class StableClientEndpoints
         };
         if (targetId <= 0)
             return Results.BadRequest();
+        if (!CommentLimit.TryTake(user.Id))
+            return Results.Text(string.Empty, "text/plain");
         // Colours are a supporter perk; osu! sends them as hex without the #.
         var colour = form["f"].ToString().TrimStart('#');
         await comments.AddAsync(new BeatmapComment

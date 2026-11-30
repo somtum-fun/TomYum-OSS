@@ -19,6 +19,12 @@ public sealed class TcpBanchoOptions
 
     /// <summary>Connections start with a PROXY protocol header (a relay such as frp): the player's real address.</summary>
     public bool ProxyProtocol { get; set; }
+
+    /// <summary>
+    /// Connections one public address may have open at once (players behind one carrier NAT share an address,
+    /// and a tournament setup is 17). Loopback/private peers, and a PROXY-protocol relay, aren't limited.
+    /// </summary>
+    public int MaxConnectionsPerAddress { get; set; } = 64;
 }
 
 /// <summary>
@@ -32,12 +38,14 @@ public sealed class TcpBanchoServer : BackgroundService
     private readonly TcpBanchoOptions _options;
     private readonly IServiceProvider _services;
     private readonly ILogger<TcpBanchoServer> _logger;
+    private readonly TomYum.Server.Irc.IrcConnectionLimit _perAddress;
 
     public TcpBanchoServer(TcpBanchoOptions options, IServiceProvider services, ILogger<TcpBanchoServer> logger)
     {
         _options = options;
         _services = services;
         _logger = logger;
+        _perAddress = new TomYum.Server.Irc.IrcConnectionLimit(Math.Max(1, options.MaxConnectionsPerAddress));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -79,11 +87,29 @@ public sealed class TcpBanchoServer : BackgroundService
             while (!stoppingToken.IsCancellationRequested)
             {
                 var client = await listener.AcceptTcpClientAsync(stoppingToken).ConfigureAwait(false);
+                var address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address is { } remote
+                    ? remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote
+                    : IPAddress.None;
+                var limited = !_options.ProxyProtocol && !LoginIps.IsPrivate(address);
+                if (limited && !_perAddress.TryAdd(address))
+                {
+                    _logger.LogInformation("TCP bancho: refused a connection from {Address}: it has {Max} open already.", address, _options.MaxConnectionsPerAddress);
+                    client.Dispose();
+                    continue;
+                }
                 var session = new TcpBanchoSession(client, _options.ProxyProtocol, _services, _logger);
                 _ = Task.Run(async () =>
                 {
-                    using (session)
-                        await session.RunAsync(stoppingToken).ConfigureAwait(false);
+                    try
+                    {
+                        using (session)
+                            await session.RunAsync(stoppingToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        if (limited)
+                            _perAddress.Remove(address);
+                    }
                 }, stoppingToken);
             }
         }

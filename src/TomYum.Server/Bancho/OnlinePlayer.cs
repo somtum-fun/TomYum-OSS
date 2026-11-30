@@ -177,6 +177,9 @@ public sealed class OnlinePlayer
     /// <summary>The multiplayer rooms the player makes: a few a minute.</summary>
     public RateLimit RoomRate { get; } = new(5, TimeSpan.FromMinutes(1));
 
+    /// <summary>This session's budget for packets that make work for other players (<see cref="PacketBudget"/>).</summary>
+    public PacketBudget PacketBudget { get; } = new();
+
     /// <summary>Appends already-framed packet bytes to this player's outbound queue (up to <see cref="MaxQueuedBytes"/>).</summary>
     public void Enqueue(ReadOnlySpan<byte> framedPackets)
     {
