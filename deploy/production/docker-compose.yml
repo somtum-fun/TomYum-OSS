@@ -225,7 +225,9 @@ services:
 
   # --- ppy's services -------------------------------------------------------------------------
   score-indexer:
-    image: pppy/osu-elastic-indexer:master
+    # Pinned: ppy's last build of master (3d9aacd5b9, 2025-04-16, .NET 8). ppy hasn't published one since, so a
+    # pull of :master can only ever change under us; bump the digest on purpose (or build our own on .NET 10).
+    image: pppy/osu-elastic-indexer:master@sha256:2001a2d27d4bf7378c0c678fa6d9b2466e20219d0c463ad82da27a16a8a4ec44
     restart: unless-stopped
     command: ["queue", "watch"]
     environment:
