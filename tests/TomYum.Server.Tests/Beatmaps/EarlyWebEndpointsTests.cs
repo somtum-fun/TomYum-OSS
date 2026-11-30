@@ -176,6 +176,9 @@ public class EarlyWebEndpointsTests
     {
         var context = new DefaultHttpContext();
         context.Request.QueryString = new QueryString("?" + query);
+        // Through Cloudflare and the stack's Caddy, as on the server.
+        context.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("172.18.0.5");
+        context.Request.Headers["Cf-Connecting-Ip"] = "203.0.113.7";
         context.Request.Headers["Cf-Visitor"] = plainHttp ? "{\"scheme\":\"http\"}" : "{\"scheme\":\"https\"}";
         return context.Request;
     }

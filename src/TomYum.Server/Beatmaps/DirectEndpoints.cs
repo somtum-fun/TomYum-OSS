@@ -449,10 +449,11 @@ public static partial class DirectEndpoints
 
         // An old client (plain HTTP, no TLS 1.2: docs/old-clients.md) can't follow that: fetched here.
         var http = context.RequestServices.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName);
-        using var upstream = await http.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        using var upstream = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!upstream.IsSuccessStatusCode)
             return Results.StatusCode((int)upstream.StatusCode);
-        var bytes = await upstream.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        if (await ReadCappedAsync(upstream.Content, MaxAssetBytes, cancellationToken).ConfigureAwait(false) is not { } bytes)
+            return Results.StatusCode(StatusCodes.Status502BadGateway);
         context.Response.Headers.CacheControl = "public, max-age=86400";
         return Results.Bytes(bytes, upstream.Content.Headers.ContentType?.ToString() ?? "application/octet-stream");
     }
@@ -460,16 +461,42 @@ public static partial class DirectEndpoints
     /// <summary>
     /// Whether the client reached the server over plain HTTP: only old builds do (today's use HTTPS).
     /// Behind Cloudflare its <c>Cf-Visitor</c> header has the scheme the client used (the tunnel and
-    /// Caddy in between speak HTTP); otherwise the proxy's <c>X-Forwarded-Proto</c>. Without either
-    /// (no proxy in front, which TomYum always has), it counts as HTTPS: today's client.
+    /// Caddy in between speak HTTP); otherwise the proxy's <c>X-Forwarded-Proto</c>. Both are believed only
+    /// from our own proxy (a private peer), and <c>Cf-Visitor</c> only beside Cloudflare's
+    /// <c>Cf-Connecting-Ip</c>, which our edges remove from anything that didn't come through Cloudflare: a
+    /// client can't send it to make the server fetch for it. Without them it counts as HTTPS: today's client.
     /// </summary>
     internal static bool CameOverPlainHttp(HttpRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!TomYum.Server.Bancho.LoginIps.FromProxy(request.HttpContext))
+            return false;
         var visitor = request.Headers["Cf-Visitor"].ToString();
-        if (visitor.Length > 0)
+        if (visitor.Length > 0 && request.Headers["Cf-Connecting-Ip"].ToString().Length > 0)
             return visitor.Contains("\"http\"", StringComparison.OrdinalIgnoreCase);
         var forwarded = request.Headers["X-Forwarded-Proto"].ToString();
         return forwarded.Length > 0 && string.Equals(forwarded.Split(',')[0].Trim(), "http", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The most a thumbnail or preview fetched for an old client may be (they're tens of KB).</summary>
+    internal const int MaxAssetBytes = 4 * 1024 * 1024;
+
+    // The body, up to max bytes; null when it's bigger.
+    internal static async Task<byte[]?> ReadCappedAsync(HttpContent content, int max, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength > max)
+            return null;
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var copy = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (copy.Length + read > max)
+                return null;
+            copy.Write(buffer, 0, read);
+        }
+        return copy.ToArray();
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────────────────
