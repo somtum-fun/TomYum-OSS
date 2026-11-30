@@ -3,6 +3,27 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
+## Unreleased
+
+### Added
+- **Tournament referees**: `!mp make <name>` makes a room that stays open when empty until `!mp close`, run from its
+  `#mp_<id>` channel (in game or over IRC) without taking a slot, with osu!'s referee commands (`settings`, `set`,
+  `size`, `map`, `mods`, `team`, `move`, `lock`/`unlock`, `name`, `password`, `clearhost`, `timer`/`aborttimer`,
+  `ban`/`unban`, `addref`/`removeref`/`listrefs`, `start`, `abort`, `host`, `kick`, `invite`). Referees may be any
+  account, online or not; tournament client windows follow the room's lobby updates.
+- `!moderated on` / `!moderated off` (osu!'s name for `!lock` / `!unlock`), with osu!'s replies; every channel lock
+  change is logged with what made it.
+- The `.osu` file cache is capped (`Performance:OsuCacheMaxMegabytes`, 5120 = 5 GB by default): the least recently used downloads
+  go first, custom maps are kept.
+- `/web/osu-title-image.php` and `/web/check-updates-legacy.php` for old clients (an empty answer instead of a 404,
+  and never an update).
+
+### Changed
+- Relax/Autopilot leaderboards give the whole board's size (lazer's "#3 of 120").
+- Lazer sign-ups get the server's own country lookup when Cloudflare gives no country; Cloudflare's other location
+  headers aren't passed on to osu-web.
+- The plugin loader's loose sources skip `bin/` and `obj/`.
+
 ## 0.9.0 (2026-11-23)
 
 The last series before 1.0.0: what's left for it is in [docs/ROADMAP.md](docs/ROADMAP.md).
