@@ -728,6 +728,7 @@ public sealed class OsuWebScoreMirror
               WHERE st.rank_score > 0 AND u.user_type <> 1 AND u.user_warnings = 0{active}
             ) ranked ON ranked.user_id = s.user_id
             SET s.rank_score_index = COALESCE(ranked.position, 0)
+            WHERE s.rank_score_index <> COALESCE(ranked.position, 0)
             """);
         return _osuWeb.Database.ExecuteSqlRawAsync(sql, cancellationToken);
     }

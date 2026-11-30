@@ -51,6 +51,15 @@ public sealed class ScoreModeration
     private readonly OsuWebScoreIndexing? _indexing;
     private readonly OsuWeb.OsuWebInterop? _interop;
     private readonly OsuWeb.OsuWebPerformanceSync? _performance;
+    private readonly OsuWeb.GlobalRankRefresh? _ranks;
+
+    private Task RecomputeRanksAsync(int mode, CancellationToken cancellationToken)
+    {
+        if (_ranks is null)
+            return _mirror!.RecomputeGlobalRanksAsync(mode, cancellationToken);
+        _ranks.MarkDirty(mode);
+        return Task.CompletedTask;
+    }
 
     public ScoreModeration(
         TomYumDbContext db,
@@ -61,8 +70,10 @@ public sealed class ScoreModeration
         OsuWebScoreMirror? mirror = null,
         OsuWebScoreIndexing? indexing = null,
         OsuWeb.OsuWebInterop? interop = null,
-        OsuWeb.OsuWebPerformanceSync? performance = null)
+        OsuWeb.OsuWebPerformanceSync? performance = null,
+        OsuWeb.GlobalRankRefresh? ranks = null)
     {
+        _ranks = ranks;
         _db = db;
         _log = log;
         _configuration = configuration;
@@ -215,7 +226,7 @@ public sealed class ScoreModeration
                 await _mirror.WriteStatsAsync(restored.UserId, restored.Mode, cancellationToken).ConfigureAwait(false);
                 if (_performance is { Enabled: true })
                     await _performance.ApplyAsync(restored.UserId, restored.Mode, recompute: true, cancellationToken).ConfigureAwait(false);
-                await _mirror.RecomputeGlobalRanksAsync(restored.Mode, cancellationToken).ConfigureAwait(false);
+                await RecomputeRanksAsync(restored.Mode, cancellationToken).ConfigureAwait(false);
                 if (_performance is { Enabled: true })
                     await _performance.RefreshPresenceAsync(restored.UserId, restored.Mode, cancellationToken).ConfigureAwait(false);
             }
@@ -325,7 +336,7 @@ public sealed class ScoreModeration
                 // With ppy's processor the total combines stable and lazer: redo it without the removed scores.
                 if (_performance is { Enabled: true })
                     await _performance.ApplyAsync(userId, mode, recompute: true, cancellationToken).ConfigureAwait(false);
-                await _mirror.RecomputeGlobalRanksAsync(mode, cancellationToken).ConfigureAwait(false);
+                await RecomputeRanksAsync(mode, cancellationToken).ConfigureAwait(false);
                 if (_performance is { Enabled: true })
                     await _performance.RefreshPresenceAsync(userId, mode, cancellationToken).ConfigureAwait(false);
             }

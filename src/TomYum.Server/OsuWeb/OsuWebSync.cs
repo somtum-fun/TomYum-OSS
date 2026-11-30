@@ -23,6 +23,8 @@ public sealed class OsuWebSync : IOsuWebSync
     private readonly ILogger<OsuWebSync> _logger;
     private readonly TomYum.Performance.LegacyScoreConverter? _converter;
 
+    private readonly GlobalRankRefresh? _ranks;
+
     public OsuWebSync(
         OsuWebScoreMirror mirror,
         OsuWebScoreIndexing indexQueue,
@@ -31,8 +33,10 @@ public sealed class OsuWebSync : IOsuWebSync
         IConfiguration configuration,
         OsuWebPerformanceSync performance,
         ILogger<OsuWebSync> logger,
-        TomYum.Performance.LegacyScoreConverter? converter = null)
+        TomYum.Performance.LegacyScoreConverter? converter = null,
+        GlobalRankRefresh? ranks = null)
     {
+        _ranks = ranks;
         _mirror = mirror;
         _indexQueue = indexQueue;
         _medals = medals;
@@ -68,7 +72,11 @@ public sealed class OsuWebSync : IOsuWebSync
             combined = await _performance.ApplyAsync(score.UserId, score.Mode, recompute: true, cancellationToken).ConfigureAwait(false);
         }
 
-        await _mirror.RecomputeGlobalRanksAsync(score.Mode, cancellationToken).ConfigureAwait(false);
+        // Re-ranking touches every player's row: batched (GlobalRankRefresh), not once per score.
+        if (_ranks is not null)
+            _ranks.MarkDirty(score.Mode);
+        else
+            await _mirror.RecomputeGlobalRanksAsync(score.Mode, cancellationToken).ConfigureAwait(false);
 
         if (osuWebScoreId is { } id)
             await _indexQueue.QueueAsync([id]).ConfigureAwait(false);

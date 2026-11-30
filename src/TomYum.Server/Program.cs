@@ -210,6 +210,9 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddHostedService<TomYum.Server.Admin.ModeRankHistoryJob>();
     builder.Services.AddHostedService<TomYum.Server.Admin.PpHistoryJob>();
     builder.Services.AddScoped<ScoreModeration>();
+    // The website's global ranks, recomputed every few seconds when something changed instead of per score.
+    builder.Services.AddSingleton<TomYum.Server.OsuWeb.GlobalRankRefresh>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<TomYum.Server.OsuWeb.GlobalRankRefresh>());
     builder.Services.AddSingleton<BeatmapImportRunner>();
     // Beatmap submission from the game clients (stable's .osz2, lazer's submission service).
     builder.Services.AddScoped<BeatmapSubmissions>();

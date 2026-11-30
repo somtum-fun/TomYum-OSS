@@ -180,8 +180,14 @@ public sealed class OsuWebPerformanceWatcher : BackgroundService
             // TomYum keeps beside it, so a lazer play that passes someone left both their profiles
             // a place out (the ranking page, ordered by pp, was right).
             var mirror = services.GetRequiredService<OsuWebScoreMirror>();
+            var ranks = services.GetService<GlobalRankRefresh>();
             for (var mode = 0; mode < TomYum.Domain.Enums.GameMode.RelaxOffset; mode++)
-                await mirror.RecomputeGlobalRanksAsync(mode, cancellationToken).ConfigureAwait(false);
+            {
+                if (ranks is not null)
+                    ranks.MarkDirty(mode);
+                else
+                    await mirror.RecomputeGlobalRanksAsync(mode, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         _queuedAtCursor = cursor == _processedCursor ? [.. _queuedAtCursor, .. fresh] : [.. ids];
