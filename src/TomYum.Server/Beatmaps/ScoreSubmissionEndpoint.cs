@@ -52,6 +52,9 @@ public static class ScoreSubmissionEndpoint
 
     private const int MinReplaySize = 24;
 
+    /// <summary>The largest replay kept (8 MB): a stable replay is LZMA-compressed; even long maps make a few megabytes.</summary>
+    private const long MaxReplaySize = 8L * 1024 * 1024;
+
     private static async Task<IResult> HandleAsync(
         HttpContext context,
         ILoggerFactory loggerFactory,
@@ -111,17 +114,11 @@ public static class ScoreSubmissionEndpoint
             return Rejected();
         }
 
-        // The client sends the `score` field twice: [0] = encrypted score string, [1] = .osr file.
-        // Read replay bytes now while the multipart body is still buffered.
+        // The client sends the `score` field twice: [0] = encrypted score string, [1] = .osr file. It's read into memory
+        // only once the password checks out (below), so nobody can make the server hold uploads for them.
         byte[]? replayBytes = null;
         var replayFiles = form.Files.GetFiles("score") is { Count: > 0 } scoreFiles ? scoreFiles : form.Files.GetFiles("replay");
         var replayFile = replayFiles.Count > 0 ? replayFiles[replayFiles.Count - 1] : null;
-        if (replayFile is not null && replayFile.Length >= MinReplaySize)
-        {
-            using var ms = new MemoryStream((int)replayFile.Length);
-            await replayFile.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-            replayBytes = ms.ToArray();
-        }
 
         // Decrypt first — the username is inside the payload at parts[1].
         // Format: beatmapMd5:username:clientMd5:n300:n100:n50:nGeki:nKatu:nMiss:score:maxCombo:perfect:grade:mods:passed:mode:date:version
@@ -181,6 +178,21 @@ public static class ScoreSubmissionEndpoint
         {
             logger.LogWarning("Score submission rejected: pass verification failed for '{Username}'", usernameFromScore);
             return Rejected();
+        }
+
+        // A stable replay is LZMA: even a marathon's is a few megabytes. Anything larger isn't kept.
+        if (replayFile is not null && replayFile.Length >= MinReplaySize)
+        {
+            if (replayFile.Length > MaxReplaySize)
+            {
+                logger.LogWarning("'{Username}''s replay is {Bytes} bytes, over {Max}; the score is taken without it.", usernameFromScore, replayFile.Length, MaxReplaySize);
+            }
+            else
+            {
+                using var ms = new MemoryStream((int)replayFile.Length);
+                await replayFile.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+                replayBytes = ms.ToArray();
+            }
         }
 
         if (user.IsBot)
