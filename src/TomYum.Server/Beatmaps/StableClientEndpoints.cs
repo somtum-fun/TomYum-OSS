@@ -42,6 +42,9 @@ public static partial class StableClientEndpoints
         app.MapPost("/web/osu-error.php", HandleClientErrorAsync).RequireHost(hosts).DisableAntiforgery();
         app.MapGet("/web/check-updates.php", (HttpContext context) =>
             Results.Redirect("https://osu.ppy.sh/web/check-updates.php" + context.Request.QueryString.Value)).RequireHost(hosts);
+        // An old build patched to ask here instead of osu!'s own check-updates (which lists today's official files, and
+        // would replace the patched game with them): an empty list, never an update.
+        app.MapGet("/web/check-updates-legacy.php", () => Results.Text("[]", "application/json")).RequireHost(hosts);
         // Old clients' update checks (docs/old-clients.md): never an update, the build stays as it is.
         // Without an answer a 2014 build waits on "Receiving data..." for good.
         app.MapGet("/release/update.php", () => Results.Text("0", "text/plain")).RequireHost(hosts);
