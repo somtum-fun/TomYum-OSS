@@ -105,7 +105,7 @@ public sealed class ChatLog : BackgroundService
                     }
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 // Losing some log lines beats taking chat down.
                 _logger.LogWarning(ex, "Couldn't save {Count} chat message(s) to the chat log.", batch.Count);

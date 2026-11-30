@@ -19,6 +19,11 @@ using TomYum.Server.Plugins;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// A background job that fails stops only itself (the host logs it as an error, with the job's stack), never the whole
+// server: .NET's default (StopHost) would end every player's session over, say, one slow upload. Each loop still
+// catches, logs and carries on by itself; this is the safety net.
+builder.Services.Configure<HostOptions>(options => options.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
+
 // Layered configuration (ADR-0008): the committed defaults live under config/ at the repo
 // root, then appsettings.{Environment}.json overrides, then env vars (TOMYUM_Section__Key)
 // win last. The config/ directory is not under the content root (the project folder) nor

@@ -53,7 +53,7 @@ public sealed class MatchmakingSelectionCounts : BackgroundService
             {
                 await UpdateAsync(stoppingToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Counting Ranked Play pool plays failed; trying again in {Minutes} minutes.", Interval.TotalMinutes);
             }

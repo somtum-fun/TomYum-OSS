@@ -97,7 +97,7 @@ public sealed class OsuWebScoreConversionBackfill : BackgroundService
                 await indexing.QueueAsync(converted).ConfigureAwait(false);
             _logger.LogInformation("Converted {Count} of {Pending} stable score(s) on the website to lazer's scoring.", converted.Count, pending.Count);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Converting stable scores on the website to lazer's scoring failed; it's retried on the next start.");
         }

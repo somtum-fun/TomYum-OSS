@@ -43,7 +43,7 @@ public sealed class OsuWebRankHistoryJob : BackgroundService
                 if (await history.RecordIfDueAsync(now, stoppingToken).ConfigureAwait(false))
                     _logger.LogInformation("Recorded today's ranks for the website's rank graphs.");
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Recording the day's ranks failed; trying again in {Minutes} minutes.", Interval.TotalMinutes);
             }

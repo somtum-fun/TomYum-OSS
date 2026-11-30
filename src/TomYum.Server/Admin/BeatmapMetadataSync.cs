@@ -49,7 +49,7 @@ public sealed class BeatmapMetadataSync : BackgroundService
             {
                 await SyncOnceAsync(stoppingToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Beatmap sync failed; trying again in {Hours} h.", _every.TotalHours);
             }

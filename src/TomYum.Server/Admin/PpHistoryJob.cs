@@ -90,7 +90,7 @@ public sealed class PpHistoryJob : BackgroundService
             {
                 return;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "pp history: the snapshot failed.");
             }

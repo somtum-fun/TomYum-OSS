@@ -97,7 +97,7 @@ public sealed class BeatmapsetExtrasBackfill : BackgroundService
             if (await RunAsync(stoppingToken).ConfigureAwait(false) is { } updated)
                 _logger.LogInformation("Brought {Count} beatmap set(s) on the website up to date (featured artists, descriptions, nominators, mappers).", updated);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Bringing beatmap sets up to date failed; it runs again at the next start.");
         }

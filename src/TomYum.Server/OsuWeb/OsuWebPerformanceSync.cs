@@ -147,7 +147,7 @@ public sealed class OsuWebPerformanceWatcher : BackgroundService
                         await sync.RefreshPresenceAsync(player.UserId, mode, stoppingToken).ConfigureAwait(false);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Syncing pp from the website failed; retrying next round.");
             }

@@ -70,7 +70,7 @@ public sealed class RankingInactivitySettings : BackgroundService
             {
                 await RefreshAsync(stoppingToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 // The last value stays.
                 _logger.LogWarning(ex, "Couldn't read the ranking inactivity settings.");

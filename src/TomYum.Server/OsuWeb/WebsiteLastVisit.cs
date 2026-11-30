@@ -47,7 +47,7 @@ public sealed class WebsiteLastVisit : BackgroundService
             {
                 return;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Marking connected players as seen on the website failed.");
             }

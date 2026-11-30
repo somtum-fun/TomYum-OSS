@@ -58,7 +58,7 @@ public sealed class ScoreSubmissionGuard
             {
                 return await _redis.GetDatabase().StringSetAsync(Key(fingerprint), 1, RememberedFor, When.NotExists).ConfigureAwait(false);
             }
-            catch (RedisException)
+            catch (Exception ex) when (ex is RedisException or TimeoutException)
             {
                 // Redis is away: this server's memory stands in.
             }
@@ -91,7 +91,7 @@ public sealed class ScoreSubmissionGuard
         {
             await _redis.GetDatabase().KeyDeleteAsync(Key(fingerprint)).ConfigureAwait(false);
         }
-        catch (RedisException)
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
             // It expires on its own.
         }

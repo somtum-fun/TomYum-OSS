@@ -53,7 +53,7 @@ public sealed class BanchoStatsJob : BackgroundService
             {
                 await RecordAsync(stoppingToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Recording the online statistics failed; trying again in a minute.");
             }
