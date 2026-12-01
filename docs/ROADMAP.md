@@ -52,6 +52,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
   from here on.
 - `1.3.0` (2026-12-01): cluster mode (several TomYum nodes behind one address, through Redis), the VM cluster tool,
   a two-node test kit, and Kubernetes manifests for N nodes.
+- `1.4.0` (2026-12-01): cluster mode works across nodes in the game too (chat, spectating, multiplayer; 1.3.0's handlers
+  stayed per node), one-script node joins (`deploy/cluster/join.sh`), the k8s manifest starts as shipped, and a
+  `PlayerLogoutEvent` for plugins. Checked on k3s (3 nodes) and with `deploy/cluster-test`.
 - `1.2.0` (2026-12-01): plugins can end a stable session (and refuse that build for an hour) and see each player's
   client; plugin routes know lazer players; sign-up routing and new-device wording fixes.
 - `1.1.0` (2026-12-01): object storage (S3-compatible and Azure Blob), custom medals, an update check against GitHub

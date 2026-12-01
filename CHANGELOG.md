@@ -5,6 +5,8 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 
 ## Unreleased
 
+## 1.4.0 (2026-12-01)
+
 ### Added
 - Plugins: `PlayerLogoutEvent` when an osu!stable or IRC session ends, once, with why (`logout`, `timeout`,
   `kicked` or `relog`). Every way the server ends a session passes its reason.
