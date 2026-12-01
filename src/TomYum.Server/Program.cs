@@ -368,6 +368,19 @@ builder.Services.AddHttpClient(IpCountry.HttpClientName, http =>
 builder.Services.AddSingleton<IpCountry>();
 if (builder.Configuration.GetValue("GeoIp:Download", true))
     builder.Services.AddHostedService<IpCountryUpdater>();
+// Update check: GitHub's latest TomYum release, once a day (Updates:Check=false turns it off; nothing about the
+// server is sent). A newer one: a warning, a notice for the website's admin panel, UpdateAvailableEvent for plugins.
+var updateOptions = new TomYum.Server.Updates.UpdateCheckOptions();
+builder.Configuration.GetSection(TomYum.Server.Updates.UpdateCheckOptions.SectionName).Bind(updateOptions);
+builder.Services.AddSingleton(updateOptions);
+builder.Services.AddHttpClient(TomYum.Server.Updates.UpdateChecker.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(10));
+if (updateOptions.Check)
+{
+    builder.Services.AddHostedService(sp => new TomYum.Server.Updates.UpdateChecker(updateOptions,
+        sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<TomYumVersion>(), TimeProvider.System,
+        sp.GetRequiredService<ILogger<TomYum.Server.Updates.UpdateChecker>>(), sp.GetService<TomYum.Server.Plugins.EventBus>(),
+        sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+}
 
 // Packet dispatch: one stateless handler per client packet id, discovered by the singleton
 // dispatcher into a frozen lookup. Register each handler so DI enumerates them.

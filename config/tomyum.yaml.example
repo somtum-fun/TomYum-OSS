@@ -147,3 +147,10 @@ plugins:
   #     enabled: true
   #     someOption: value
 
+
+# Update check: once a day, GitHub is asked for TomYum's latest release (nothing about this server is sent). A newer
+# one: a warning in the log, a banner on the website's admin panel, and UpdateAvailableEvent for plugins.
+updates:
+  check: true                           # false: GitHub is never contacted
+  intervalHours: 24
+  repository: "somtum-fun/TomYum-OSS"

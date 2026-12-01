@@ -383,3 +383,19 @@ public sealed record ScoreSubmittedEvent(
     /// <summary>Whether the player is restricted (their scores are stored but hidden from others).</summary>
     public bool PlayerRestricted { get; init; }
 }
+
+/// <summary>
+/// A newer TomYum release is out than the one running, found by the server's update check (<c>Updates:Check</c>, on
+/// by default). Raised once per release, so a Discord bot or an alert plugin can tell the server's owner.
+/// </summary>
+/// <param name="CurrentVersion">The version this server runs, e.g. <c>1.0.2</c>.</param>
+/// <param name="LatestVersion">The newest release, e.g. <c>1.0.3</c>.</param>
+/// <param name="Url">The release's page (its notes), or the changelog.</param>
+/// <param name="IsSecurity">Whether the release says it fixes a security problem: update soon.</param>
+/// <param name="PublishedAt">When it was released, when known.</param>
+public sealed record UpdateAvailableEvent(
+    string CurrentVersion,
+    string LatestVersion,
+    string Url,
+    bool IsSecurity,
+    DateTimeOffset? PublishedAt) : IPluginEvent;
