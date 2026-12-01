@@ -283,6 +283,25 @@ services:
     image: pppy/osu-beatmap-difficulty-lookup-cache
     restart: unless-stopped
 
+  # Pla-ra (docs/plara.md): stars and pp for custom lazer rulesets. The website asks it at http://plara:9100
+  # (TOMYUM_PLARA_URL); without it, custom-ruleset plays get no pp (their score boards still work).
+  plara:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        PROJECT: services/TomYum.Plara/TomYum.Plara.csproj
+    entrypoint: ["dotnet", "TomYum.Plara.dll"]
+    restart: unless-stopped
+    environment:
+      PORT: "9100"
+      # The server's .osu cache: uploaded custom maps' .osu files are only there.
+      OSU_CACHE_DIR: /server-data/osu-cache
+      PLARA_RULESET_DIR: /app/data/plara-rulesets
+    volumes:
+      - server-data:/server-data
+      - plara-data:/app/data
+
   # --- Storage --------------------------------------------------------------------------------
   db:
     image: mysql:8.4
@@ -342,3 +361,4 @@ volumes:
   elasticsearch-data:
   osu-web-uploads:
   osu-web-storage:
+  plara-data:
