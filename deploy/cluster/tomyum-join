@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""tomyum-join: let a fresh VM join a TomYum cluster by running one script on it.
+
+Runs on the machine that has TomYum's cluster tool and its cluster.ini (normally the main node). A new VM runs
+scripts/join.sh with a token; join.sh connects back here over SSH with a key that can only run this program, and
+this program writes the VM into cluster.ini and runs `tomyum-cluster add` for it (WireGuard mesh, settings,
+plugins, image, start, health check, routing). The cluster tool does the real work; this only hands out tokens and
+keeps cluster.ini in step.
+
+  tomyum-join setup --cluster PATH [--tool PATH] [--address HOST] [--port 22]
+  tomyum-join token [--ttl 2h] [--uses 1]        a join token (prints the command to run on the new VM)
+  tomyum-join tokens | revoke ID                   list or cancel tokens
+  tomyum-join nodes                                the nodes and their state (and tomyum-cluster status)
+  tomyum-join drain NAME | rejoin NAME | leave NAME   the same as join.sh does on the node, run from here
+  tomyum-join ssh-command                          (what the join key runs; not for people)
+
+Security: the join key is installed with `restrict,command=...`, so whoever has a token can only ask to join with
+it, and a token only works for its number of uses and until it expires. A joined node gets its own secret, and
+can only drain, rejoin or remove itself. Whoever can join a node gets the cluster's settings (secrets) on it: hand
+tokens out like a root password, and keep their lifetime short.
+"""
+import argparse, base64, configparser, datetime, fcntl, hashlib, hmac, ipaddress, json, os, re, secrets, shlex, subprocess, sys, time
+
+HOME = os.path.expanduser("~/.config/tomyum-join")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+HOSTKEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) [A-Za-z0-9+/=]+$")
+
+
+def die(msg, code=1):
+    print(f"tomyum-join: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def say(msg):
+    print(f"tomyum-join: {msg}", flush=True)
+
+
+def path(name):
+    return os.path.join(HOME, name)
+
+
+def load(name, default):
+    try:
+        with open(path(name)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def save(name, data):
+    tmp = path(name) + ".new"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path(name))
+
+
+def config():
+    c = load("config.json", None)
+    if not c:
+        die("not set up yet: tomyum-join setup --cluster PATH")
+    return c
+
+
+def digest(secret):
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def now():
+    return int(time.time())
+
+
+def stamp(t=None):
+    return datetime.datetime.fromtimestamp(t or now(), datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+class Lock:
+    """One join, drain or leave at a time: they all rewrite cluster.ini and the routing on every node."""
+
+    def __enter__(self):
+        self.f = open(path("lock"), "w")
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("another join or leave is running; waiting for it")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        self.f.close()
+
+
+# ---------------------------------------------------------------- cluster.ini
+
+def read_cluster(c):
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(c["cluster"])
+    return cp
+
+
+def node_sections(cp):
+    return {s.split(None, 1)[1]: cp[s] for s in cp.sections() if s.startswith("node ")}
+
+
+def used_addresses(cp):
+    used = set()
+    for s in cp.sections():
+        for key in ("mesh_ip", "private_ip"):
+            if cp[s].get(key):
+                used.add(cp[s][key].strip())
+        for net in (cp[s].get("allowed_ips") or "").split(","):
+            net = net.strip()
+            if net:
+                used.update(str(a) for a in ipaddress.ip_network(net, strict=False))
+    return used
+
+
+def next_mesh_ip(cp, c):
+    used = used_addresses(cp)
+    nodes = node_sections(cp)
+    main = next((n for n in nodes.values() if n.get("main", "").lower() == "true"), None)
+    base = c.get("mesh_net") or ".".join((main.get("mesh_ip") or "10.99.0.1").split(".")[:3])
+    for i in range(2, 250):
+        ip = f"{base}.{i}"
+        if ip not in used:
+            return ip
+    die("no free mesh address left")
+
+
+def set_key(text, name, key, value):
+    """Sets `key = value` in the [node NAME] section of the ini text, keeping everything else as it is."""
+    lines = text.split("\n")
+    start = next((i for i, l in enumerate(lines) if l.strip() == f"[node {name}]"), None)
+    if start is None:
+        die(f"{name} isn't in the cluster config")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+    for i in range(start + 1, end):
+        if re.match(rf"^{key}\s*=", lines[i]):
+            lines[i] = f"{key} = {value}"
+            return "\n".join(lines)
+    # Before the blank lines that end the section.
+    at = end
+    while at > start + 1 and not lines[at - 1].strip():
+        at -= 1
+    lines.insert(at, f"{key} = {value}")
+    return "\n".join(lines)
+
+
+def drop_section(text, name):
+    lines = text.split("\n")
+    start = next((i for i, l in enumerate(lines) if l.strip() == f"[node {name}]"), None)
+    if start is None:
+        return text
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+    # Take the comment lines written just above it too.
+    while start > 0 and lines[start - 1].startswith("# joined"):
+        start -= 1
+    return "\n".join(lines[:start] + lines[end:]).rstrip("\n") + "\n"
+
+
+def write_cluster(c, text):
+    p = c["cluster"]
+    with open(p) as f:
+        old = f.read()
+    os.makedirs(path("backups"), exist_ok=True)
+    with open(os.open(os.path.join(path("backups"), f"cluster.ini.{now()}"), os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+        f.write(old)
+    with open(p + ".new", "w") as f:
+        f.write(text)
+    os.chmod(p + ".new", os.stat(p).st_mode & 0o777)
+    os.replace(p + ".new", p)
+
+
+def tool(c, *args, check=True):
+    """Runs the cluster tool, its output passed straight on (to the node's join.sh over SSH)."""
+    cmd = [c["tool"], "-c", c["cluster"], *args]
+    say("$ tomyum-cluster " + " ".join(args))
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.STDOUT)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"tomyum-cluster {' '.join(args)} failed ({r.returncode})")
+    return r.returncode
+
+
+def known_host(ip, port, keys):
+    target = ip if port == 22 else f"[{ip}]:{port}"
+    kh = os.path.expanduser("~/.ssh/known_hosts")
+    os.makedirs(os.path.dirname(kh), mode=0o700, exist_ok=True)
+    # A cloud hands a released address to the next VM: forget what we knew about this address first.
+    subprocess.run(["ssh-keygen", "-R", target, "-f", kh], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(kh, "a") as f:
+        for k in keys:
+            f.write(f"{target} {k}\n")
+
+
+# ---------------------------------------------------------------- admin commands
+
+def cmd_setup(a):
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    os.chmod(HOME, 0o700)
+    cluster = os.path.abspath(os.path.expanduser(a.cluster))
+    if not os.path.exists(cluster):
+        die(f"{cluster} doesn't exist (TomYum's deploy/cluster/cluster.example.ini shows the format)")
+    # Default: the cluster tool next to this script (deploy/cluster), else next to cluster.ini.
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tomyum-cluster")
+    tool_path = os.path.abspath(os.path.expanduser(a.tool or (here if os.path.exists(here) else os.path.join(os.path.dirname(cluster), "tomyum-cluster"))))
+    if not os.access(tool_path, os.X_OK):
+        die(f"the cluster tool isn't at {tool_path} (--tool)")
+    cp = read_cluster({"cluster": cluster})
+    nodes = node_sections(cp)
+    main = next((n for n in nodes.values() if n.get("main", "").lower() == "true"), None)
+    if not main:
+        die("cluster.ini has no node with main = true")
+    address = a.address or main.get("public_ip") or die("--address: where new VMs reach this machine over SSH")
+    key = path("join_ed25519")
+    if not os.path.exists(key):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "tomyum-join", "-f", key], check=True)
+    # The cluster tool connects to the nodes with this user's own key: the nodes will trust it.
+    own = os.path.expanduser("~/.ssh/id_ed25519")
+    if not os.path.exists(own):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", own], check=True)
+    # The join key may only run this program (no shell, no forwarding, no pty).
+    me = os.path.abspath(__file__)
+    pub = open(key + ".pub").read().strip()
+    line = f'restrict,command="{sys.executable} {me} ssh-command" {pub}\n'
+    ak = os.path.expanduser("~/.ssh/authorized_keys")
+    old = open(ak).read() if os.path.exists(ak) else ""
+    kept = "".join(l + "\n" for l in old.splitlines() if "tomyum-join" not in l)
+    # The cluster tool reaches the main node over ssh too; on the main node itself that's `ssh = user@localhost`.
+    own_pub = open(own + ".pub").read().strip()
+    main_target = main.get("ssh", "").split("@")[-1]
+    if main_target in ("localhost", "127.0.0.1"):
+        if own_pub not in kept:
+            kept += own_pub + "\n"
+        known = subprocess.run(["ssh-keygen", "-F", main_target], capture_output=True, text=True).stdout
+        if not known.strip():
+            scan = subprocess.run(["ssh-keyscan", main_target], capture_output=True, text=True).stdout
+            with open(os.path.expanduser("~/.ssh/known_hosts"), "a") as f:
+                f.write(scan)
+    with open(os.open(ak + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(kept + line)
+    os.replace(ak + ".new", ak)
+    # This machine's host keys, so join.sh can check it's talking to the right server.
+    hostkeys = []
+    for t in ("ed25519", "ecdsa", "rsa"):
+        p = f"/etc/ssh/ssh_host_{t}_key.pub"
+        if os.path.exists(p):
+            hostkeys.append(" ".join(open(p).read().split()[:2]))
+    save("config.json", {"cluster": cluster, "tool": tool_path, "address": address, "port": a.port,
+                         "user": os.environ.get("USER") or subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip(),
+                         "host_keys": hostkeys, "cluster_key": open(own + ".pub").read().strip(),
+                         "name_prefix": a.name_prefix})
+    for f in ("tokens.json", "nodes.json"):
+        if not os.path.exists(path(f)):
+            save(f, {})
+    say(f"ready: new VMs reach this machine at {address}:{a.port} (open that port to them)")
+    say("next: tomyum-join token")
+
+
+def cmd_token(a):
+    c = config()
+    tokens = load("tokens.json", {})
+    tid = secrets.token_hex(4)
+    secret = secrets.token_urlsafe(24)
+    ttl = parse_ttl(a.ttl)
+    tokens[tid] = {"hash": digest(secret), "expires": now() + ttl, "uses": a.uses, "created": now()}
+    save("tokens.json", tokens)
+    body = {"v": 1, "host": c["address"], "port": c["port"], "user": c["user"], "host_keys": c["host_keys"],
+            "key": open(path("join_ed25519")).read(), "cluster_key": c["cluster_key"], "id": tid, "secret": secret}
+    token = "tyj1." + base64.urlsafe_b64encode(json.dumps(body, separators=(",", ":")).encode()).decode().rstrip("=")
+    print(token)
+    print(f"\n# token {tid}: {a.uses} use(s), until {stamp(now() + ttl)}. On the new VM (Debian 12/13 or Ubuntu 22.04/24.04, as root):", file=sys.stderr)
+    print("#   sh join.sh join <the token above>          (join.sh is deploy/cluster/join.sh; scp it over)", file=sys.stderr)
+
+
+def parse_ttl(s):
+    m = re.fullmatch(r"(\d+)([smhd]?)", s)
+    if not m:
+        die("--ttl: e.g. 30m, 2h, 1d")
+    return int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def cmd_tokens(a):
+    for tid, t in load("tokens.json", {}).items():
+        state = "expired" if t["expires"] < now() else ("used up" if t["uses"] <= 0 else f"{t['uses']} use(s) left")
+        print(f"{tid}  until {stamp(t['expires'])}  {state}")
+
+
+def cmd_revoke(a):
+    tokens = load("tokens.json", {})
+    if tokens.pop(a.id, None) is None:
+        die(f"no token {a.id}")
+    save("tokens.json", tokens)
+    say(f"token {a.id} revoked")
+
+
+def cmd_nodes(a):
+    c = config()
+    nodes = load("nodes.json", {})
+    cp = read_cluster(c)
+    for name, s in node_sections(cp).items():
+        role = "main" if s.get("main", "").lower() == "true" else s.get("role", "node")
+        enabled = s.get("enabled", "true").lower() != "false"
+        j = nodes.get(name)
+        print(f"{name:14} {role:8} {s.get('public_ip', ''):16} {s.get('mesh_ip', s.get('private_ip', '')):12} "
+              f"{'enabled ' if enabled else 'DRAINED '} {('joined ' + stamp(j['joined'])) if j else ''}")
+    tool(c, "status", check=False)
+
+
+# ---------------------------------------------------------------- what a node asks for
+
+def do_join(c, req):
+    tokens = load("tokens.json", {})
+    t = tokens.get(str(req.get("id", "")))
+    if not t or not hmac.compare_digest(t["hash"], digest(str(req.get("secret", "")))):
+        die("this token isn't valid here (revoked, or for another cluster)")
+    if t["expires"] < now():
+        die("this token has expired: make a new one with tomyum-join token")
+    if t["uses"] <= 0:
+        die("this token has been used up: make a new one with tomyum-join token")
+    public_ip = str(req.get("public_ip", ""))
+    try:
+        ipaddress.ip_address(public_ip)
+    except ValueError:
+        die(f"public_ip {public_ip!r} isn't an address")
+    private_ip = str(req.get("private_ip") or "")
+    if private_ip:
+        ipaddress.ip_address(private_ip)
+    user = str(req.get("ssh_user", "tomyum"))
+    port = int(req.get("ssh_port", 22))
+    if not USER_RE.match(user) or not 0 < port < 65536:
+        die("bad ssh_user or ssh_port")
+    if port != 22:
+        die("the cluster tool connects on port 22 only: open 22 to this machine on the new VM")
+    keys = [str(k).strip() for k in req.get("host_keys", []) if HOSTKEY_RE.match(str(k).strip())]
+    if not keys:
+        die("no usable SSH host key sent")
+    cloud = re.sub(r"[^a-z0-9-]", "", str(req.get("cloud", "")).lower())[:20] or "cloud"
+
+    cp = read_cluster(c)
+    nodes = node_sections(cp)
+    mesh = cp["cluster"].get("mesh", "wireguard") != "none"
+    if not mesh and not private_ip:
+        die("this cluster uses a private network (mesh = none): join with --private-ip")
+    name = str(req.get("name") or "")
+    if name:
+        if not NAME_RE.match(name):
+            die("a name is lower-case letters, digits and dashes, starting with a letter")
+        if name in nodes:
+            die(f"{name} is already in the cluster (pick another name, or leave it first)")
+    else:
+        prefix = c.get("name_prefix", "node-")
+        n = 1 + max([int(m.group(1)) for k in nodes for m in [re.fullmatch(re.escape(prefix) + r"(\d+)", k)] if m] or [0])
+        name = f"{prefix}{n}"
+    addr = next_mesh_ip(cp, c) if mesh else None
+
+    t["uses"] -= 1
+    save("tokens.json", tokens)
+    known_host(public_ip, port, keys)
+    with open(c["cluster"]) as f:
+        before = f.read()
+    section = (f"\n# joined with tomyum-join {stamp()} (token {req['id']})\n[node {name}]\nssh = {user}@{public_ip}\n"
+               f"public_ip = {public_ip}\n" + (f"mesh_ip = {addr}\n" if addr else "") +
+               (f"private_ip = {private_ip}\n" if private_ip else "") + f"cloud = {cloud}\n")
+    write_cluster(c, before.rstrip("\n") + "\n" + section)
+    say(f"{name}: in the cluster config" + (f" (mesh {addr})" if addr else "") + "; setting it up (about 5-10 minutes)")
+    try:
+        tool(c, "add", name)
+    except RuntimeError as e:
+        say(f"{name}: {e}; taking it out of the config again")
+        write_cluster(c, before)
+        if mesh:
+            tool(c, "mesh", check=False)
+        tokens = load("tokens.json", {})
+        if req["id"] in tokens:
+            tokens[req["id"]]["uses"] += 1
+            save("tokens.json", tokens)
+        die(f"{name}: the join failed (the token can be used again)")
+    node_secret = secrets.token_urlsafe(24)
+    nodes_state = load("nodes.json", {})
+    nodes_state[name] = {"hash": digest(node_secret), "joined": now(), "public_ip": public_ip, "token": req["id"]}
+    save("nodes.json", nodes_state)
+    print(f"TOMYUM-JOIN-OK name={name} mesh_ip={addr or private_ip} secret={node_secret}", flush=True)
+
+
+def check_node(req):
+    name = str(req.get("name", ""))
+    n = load("nodes.json", {}).get(name)
+    if not n or not hmac.compare_digest(n["hash"], digest(str(req.get("secret", "")))):
+        die("unknown node or wrong secret")
+    return name
+
+
+def do_drain(c, name):
+    cp = read_cluster(c)
+    s = node_sections(cp).get(name)
+    if s is None:
+        die(f"{name} isn't in the cluster config")
+    if s.get("main", "").lower() == "true":
+        die("the main node can't be drained this way")
+    if s.get("enabled", "true").lower() == "false":
+        say(f"{name} is drained already")
+        return
+    # The cluster tool takes it out of the routing (its players log in again on the others within ~10-15 s), then
+    # stops it.
+    tool(c, "remove", name)
+    with open(c["cluster"]) as f:
+        write_cluster(c, set_key(f.read(), name, "enabled", "false"))
+    print(f"TOMYUM-JOIN-OK drained {name}", flush=True)
+
+
+def do_rejoin(c, name):
+    with open(c["cluster"]) as f:
+        before = f.read()
+    write_cluster(c, set_key(before, name, "enabled", "true"))
+    try:
+        tool(c, "add", name)
+    except RuntimeError:
+        write_cluster(c, before)
+        die(f"{name}: couldn't bring it back")
+    print(f"TOMYUM-JOIN-OK rejoined {name}", flush=True)
+
+
+def do_leave(c, name):
+    do_drain(c, name)
+    cp = read_cluster(c)
+    s = node_sections(cp).get(name)
+    ip = s.get("public_ip") if s is not None else None
+    with open(c["cluster"]) as f:
+        write_cluster(c, drop_section(f.read(), name))
+    if cp["cluster"].get("mesh", "wireguard") != "none":
+        tool(c, "mesh", check=False)
+    nodes = load("nodes.json", {})
+    nodes.pop(name, None)
+    save("nodes.json", nodes)
+    if ip:
+        subprocess.run(["ssh-keygen", "-R", ip], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"TOMYUM-JOIN-OK left {name}", flush=True)
+
+
+def cmd_ssh_command(a):
+    c = config()
+    action = (os.environ.get("SSH_ORIGINAL_COMMAND") or "").strip()
+    if action not in ("join", "drain", "rejoin", "leave", "state", "ping"):
+        die("asked for something this key can't do")
+    if action == "ping":
+        print("TOMYUM-JOIN-OK pong", flush=True)
+        return
+    raw = sys.stdin.read(65536)
+    try:
+        req = json.loads(raw)
+    except ValueError:
+        die("the request isn't JSON")
+    if action == "state":
+        # Asked by a node when it boots: a node drained while it was down must not start serving again.
+        name = check_node(req)
+        s = node_sections(read_cluster(c)).get(name)
+        state = "gone" if s is None else ("drained" if s.get("enabled", "true").lower() == "false" else "enabled")
+        print(f"TOMYUM-JOIN-OK state={state}", flush=True)
+        return
+    with Lock():
+        if action == "join":
+            do_join(c, req)
+        else:
+            name = check_node(req)
+            {"drain": do_drain, "rejoin": do_rejoin, "leave": do_leave}[action](c, name)
+
+
+def admin(fn):
+    def run(a):
+        c = config()
+        with Lock():
+            fn(c, a.name)
+    return run
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("setup")
+    s.add_argument("--cluster", required=True)
+    s.add_argument("--tool")
+    s.add_argument("--address", help="this machine's address as new VMs see it (default: the main node's public_ip)")
+    s.add_argument("--port", type=int, default=22)
+    s.add_argument("--name-prefix", default="node-")
+    s.set_defaults(fn=cmd_setup)
+    s = sub.add_parser("token")
+    s.add_argument("--ttl", default="2h")
+    s.add_argument("--uses", type=int, default=1)
+    s.set_defaults(fn=cmd_token)
+    sub.add_parser("tokens").set_defaults(fn=cmd_tokens)
+    s = sub.add_parser("revoke")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_revoke)
+    sub.add_parser("nodes").set_defaults(fn=cmd_nodes)
+    for name, fn in (("drain", do_drain), ("rejoin", do_rejoin), ("leave", do_leave)):
+        s = sub.add_parser(name)
+        s.add_argument("name")
+        s.set_defaults(fn=admin(fn))
+    sub.add_parser("ssh-command").set_defaults(fn=cmd_ssh_command)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

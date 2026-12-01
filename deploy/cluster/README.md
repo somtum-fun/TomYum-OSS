@@ -43,6 +43,45 @@ cp cluster.example.ini cluster.ini     # then fill it in (git ignores cluster.in
 A new VM: Ubuntu 24.04, your ssh key, passwordless sudo, ports 80/443 open to Cloudflare's ranges and UDP 51820 open
 to the other nodes. `add` takes about ten minutes, most of it copying the image.
 
+## A new node with one script (join.sh)
+
+Instead of listing a VM in `cluster.ini` and running `add` yourself, the VM can ask to join. On the main node (where
+`cluster.ini` and this tool are; the main node's own entry is `ssh = <you>@localhost` there), once:
+
+```sh
+./tomyum-join setup --cluster cluster.ini     # a join key that may only run tomyum-join, in ~/.config/tomyum-join
+./tomyum-join token                           # a token: one use, 2 hours (--uses, --ttl)
+```
+
+On the new VM (Debian 12/13 or Ubuntu 22.04/24.04, as root; copy `join.sh` over):
+
+```sh
+sh join.sh join tyj1.eyJ2...                  # optional --name, --public-ip, --private-ip, --cloud
+```
+
+`join.sh` installs Docker (Docker's own packages), WireGuard and SSH, makes a `tomyum` user that trusts the main
+node's key, and connects to the main node over SSH with the token's key. There `tomyum-join` checks the token, adds the
+VM to `cluster.ini` (next free mesh address) and runs `tomyum-cluster add` for it: mesh, settings, plugins, image,
+`/health`, then the routing. The VM prints the main node's progress and is in the load balancer when it ends
+(under two minutes on a 2 vCPU VM).
+
+| | On the node | On the main node |
+|---|---|---|
+| Out of the routing, its players move to the others, TomYum stops (stays listed) | `sh join.sh drain` | `./tomyum-join drain NAME` |
+| Back in (newest image and settings) | `sh join.sh rejoin` | `./tomyum-join rejoin NAME` |
+| Drain, then leave the cluster for good | `sh join.sh leave` | `./tomyum-join leave NAME` |
+| What's in the cluster | `sh join.sh status` | `./tomyum-join nodes` |
+
+- **No new web endpoint:** the join key is installed with `restrict,command=...`, so it can only run `tomyum-join`.
+  The token carries the main node's SSH host keys (the VM checks it reached the right server) and works once and
+  briefly. A joined node gets its own secret, which only lets it drain, rejoin or leave itself.
+- **A joined node gets the cluster's settings, secrets included:** hand out tokens like a root password.
+- Open 22/tcp and 51820/udp between the main node and the new VMs (the main node connects back to the VM over SSH).
+- A node drained while it was down doesn't come back by itself: `join.sh` installs `tomyum-node-check.service`, which
+  asks the main node at boot and stops TomYum if it was drained.
+- Measured (Azure, 1,500 simulated players): a Debian 13 VM joined in 1 min 42 s, Ubuntu 24.04 in 1 min 47 s; a
+  drained or powered-off node's players were back on the others in p95 9.4 s.
+
 ## A workers node
 
 Give one node `role = workers` and run `./tomyum-cluster workers`: it gets Docker (and the mesh), the main node's
