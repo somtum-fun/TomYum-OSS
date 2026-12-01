@@ -32,7 +32,7 @@ data:
   TOMYUM_Database__User: "tomyum"
   TOMYUM_Redis__Configuration: "redis:6379"
   TOMYUM_storage__Enabled: "true"
-  TOMYUM_storage__DefaultProvider: "r2"
+  TOMYUM_storage__DefaultProviders__0: "r2"
 ---
 apiVersion: v1
 kind: Secret
