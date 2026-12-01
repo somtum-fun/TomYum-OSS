@@ -271,6 +271,13 @@ public sealed class ScoreRecalculation
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         _db.Entry(stats).State = EntityState.Detached;
 
+        if (_registry.GetByUserId(userId) is null)
+        {
+            // Their session may be on another of the cluster's nodes (docs/scaling.md): that node does it.
+            _registry.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(TomYum.Server.OsuWeb.OsuWebPerformanceSync.StatsKind, UserId: userId,
+                Text: mode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            return;
+        }
         if (_registry.GetByUserId(userId) is not { } player || player.Presence.GameMode != mode)
             return;
 

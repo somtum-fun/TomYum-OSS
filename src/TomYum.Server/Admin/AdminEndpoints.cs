@@ -83,6 +83,8 @@ public static class AdminEndpoints
             Results.Ok(await log.ListAsync(new StaffLogQuery(action, targetId, jobId, before, limit ?? 50, actorId), cancellationToken).ConfigureAwait(false)));
         admin.MapPost("/log", AppendLogAsync);
         // Maintenance mode and in-game alerts (the admin panel).
+        // The server's nodes: machine, load, plugins, version, latency (docs/scaling.md).
+        admin.MapGet("/cluster", TomYum.Server.Cluster.ClusterStatus.GetAsync);
         admin.MapGet("/maintenance", (Maintenance maintenance) => Results.Ok(MaintenanceJson(maintenance)));
         admin.MapPost("/maintenance", SetMaintenanceAsync);
         admin.MapPost("/alert", SendAlertAsync);

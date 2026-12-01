@@ -10,7 +10,7 @@ namespace TomYum.Server.OsuWeb;
 /// <see cref="RankingInactivity.Days"/>. Mode <c>remove</c> (the default) takes inactive players off the rankings;
 /// <c>grey</c> keeps them ranked (the website only greys them out), so here the rule is off. Without a stored days
 /// value the startup setting (<c>Ranking:InactiveDays</c>) stands. When the rule changes, the website's stored global
-/// ranks are worked out again at once, so the website and the game agree.
+/// ranks are worked out again at once (on the cluster's leader), so the website and the game agree.
 /// </summary>
 public sealed class RankingInactivitySettings : BackgroundService
 {
@@ -18,12 +18,15 @@ public sealed class RankingInactivitySettings : BackgroundService
 
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<RankingInactivitySettings> _logger;
+    private readonly TomYum.Server.Cluster.ClusterLeadership? _leadership;
     private readonly int _configuredDays;
 
-    public RankingInactivitySettings(IServiceScopeFactory scopes, ILogger<RankingInactivitySettings> logger)
+    public RankingInactivitySettings(IServiceScopeFactory scopes, ILogger<RankingInactivitySettings> logger,
+        TomYum.Server.Cluster.ClusterLeadership? leadership = null)
     {
         _scopes = scopes;
         _logger = logger;
+        _leadership = leadership;
         _configuredDays = RankingInactivity.Days;
     }
 
@@ -54,7 +57,7 @@ public sealed class RankingInactivitySettings : BackgroundService
             RankingInactivity.Days = days;
 
             // The website's ranks are stored (rank_score_index): work them out again under the new rule, once.
-            if (scope.ServiceProvider.GetService<OsuWebScoreMirror>() is { } mirror)
+            if (_leadership is not { Clustered: true, IsLeader: false } && scope.ServiceProvider.GetService<OsuWebScoreMirror>() is { } mirror)
             {
                 for (var mode = 0; mode < 4; mode++)
                     await mirror.RecomputeGlobalRanksAsync(mode, cancellationToken).ConfigureAwait(false);

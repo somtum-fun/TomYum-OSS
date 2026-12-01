@@ -25,15 +25,16 @@ public sealed class CantSpectateHandler : IClientPacketHandler
         var host = context.Registry.GetByUserId(hostId);
         if (host is null)
         {
-            spectator.SpectatingUserId = null;
+            if (context.Registry.Bus is { Enabled: true })
+                SpectatorCluster.CantWatchElsewhere(spectator, hostId, context.Registry); // the host's node tells everyone
+            else
+                spectator.SpectatingUserId = null;
             return Task.CompletedTask;
         }
 
         var packet = SpectatorManager.SpectatorCantSpectate(spectator.UserId);
         host.Enqueue(packet);
-        foreach (var otherId in host.Spectators) // includes the sender, by design
-            foreach (var session in context.Registry.SpectatingSessions(otherId, host.UserId))
-                session.Enqueue(packet);
+        SpectatorManager.SendToSpectators(host, packet, context.Registry); // includes the sender, by design
 
         return Task.CompletedTask;
     }

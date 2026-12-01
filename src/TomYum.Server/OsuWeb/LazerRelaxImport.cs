@@ -258,8 +258,11 @@ public sealed class LazerRelaxImport : BackgroundService
         stats = await userStats.UpdateAsync(stats, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Lazer relax: took score {ScoreId} ({Pp:0.##}pp, {Status}) into {Mode}.", play.ScoreId, ppValue, status, GameMode.ToShortName(gameMode));
 
-        // A stable player online in that relax mode sees it.
-        if (_players.GetByUserId((int)play.UserId) is { } player && player.Presence.GameMode == gameMode)
+        // A stable player online in that relax mode sees it (on another of the cluster's nodes: that node does it).
+        if (_players.GetByUserId((int)play.UserId) is null)
+            _players.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(OsuWebPerformanceSync.StatsKind, UserId: (int)play.UserId,
+                Text: gameMode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        else if (_players.GetByUserId((int)play.UserId) is { } player && player.Presence.GameMode == gameMode)
         {
             await new PresenceStats(userStats).FillAsync(player.Presence, player.UserId, gameMode, stats, cancellationToken).ConfigureAwait(false);
             var writer = new BanchoPacketWriter(128);

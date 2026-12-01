@@ -17,7 +17,7 @@ internal static class MatchBroadcast
         {
             foreach (var slot in match.Slots)
                 if (slot.HasPlayer)
-                    registry.GetByUserId(slot.UserId)?.Enqueue(bytes);
+                    registry.EnqueueToUser(slot.UserId, bytes); // here, or on another of the cluster's nodes
             if (watcherBytes is not { Length: 0 })
             {
                 foreach (var watcher in match.TournamentWatchers)
@@ -32,6 +32,8 @@ internal static class MatchBroadcast
         // Every session, tournament client windows included: the tournament manager lists the lobby's rooms.
         foreach (var p in registry.AllSessions)
             if (p.InLobby) p.Enqueue(bytes);
+        // ...and the cluster's other nodes' (docs/scaling.md).
+        registry.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(MatchCluster.LobbyKind, Packets: bytes, Text: "0"));
     }
 
     /// <summary>Writes UPDATE_MATCH (26) and fans it out to all players in the match and all lobby viewers.</summary>
@@ -43,6 +45,10 @@ internal static class MatchBroadcast
         foreach (var p in registry.AllSessions)
             if (p.InLobby && (p.IsTournamentClient || !IsInMatch(p.UserId, match)))
                 p.Enqueue(inLobby);
+        // The cluster's other nodes' lobbies, and their room list (docs/scaling.md).
+        registry.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(MatchCluster.LobbyKind, Packets: inLobby,
+            Text: match.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        match.Cluster?.Publish(match);
     }
 
     /// <summary>Encodes a match packet to bytes.</summary>
@@ -118,6 +124,8 @@ internal static class MatchBroadcast
                 match.Slots[slotIdx].Reset();
                 match.History?.Left(match, player.UserId);
             }
+            // A player on another node: their node forgets the room.
+            match.Cluster?.StandInLeft(player, match.Id);
 
             var remaining = match.PlayerIds();
             if (remaining.Count == 0 && match.RefereeRoom)

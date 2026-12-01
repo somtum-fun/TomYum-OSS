@@ -63,11 +63,13 @@ public sealed class OsuWebChatBridge : BackgroundService
         ChatLog chatLog,
         ILogger<OsuWebChatBridge> logger,
         IConnectionMultiplexer? redis = null,
-        NowPlayingStore? nowPlaying = null)
+        NowPlayingStore? nowPlaying = null,
+        TomYum.Server.Cluster.ClusterLeadership? leadership = null)
     {
         _outbound = Channel.CreateBounded<Outbound>(
             new BoundedChannelOptions(5_000) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
             _ => Interlocked.Increment(ref _dropped));
+        _leadership = leadership;
         _scopes = scopes;
         _players = players;
         _channels = channels;
@@ -144,6 +146,24 @@ public sealed class OsuWebChatBridge : BackgroundService
         return parts;
     }
 
+    private readonly TomYum.Server.Cluster.ClusterLeadership? _leadership;
+
+    // Every node gets the website's messages and delivers them to its own players; with the cluster on
+    // (docs/scaling.md) only the first to claim a message logs it, so the chat log has it once.
+    private bool FirstToLog(long messageId)
+    {
+        if (_leadership is not { Clustered: true } || _redis is null)
+            return true;
+        try
+        {
+            return _redis.GetDatabase().StringSet($"tomyum:chatlog:web:{messageId}", _leadership.NodeId, TimeSpan.FromMinutes(10), When.NotExists);
+        }
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        {
+            return true;
+        }
+    }
+
     /// <summary>Delivers a website message in-game (public for tests). Returns how many sessions got it.</summary>
     public int Deliver(WebChatMessage message)
     {
@@ -160,6 +180,7 @@ public sealed class OsuWebChatBridge : BackgroundService
         {
             if (_channels.Get(channelName) is not { } channel)
                 return 0;
+            // A locked channel is moderated on the website, so what arrives from there was allowed (staff): no check here.
 
             var framed = Frame(new BanchoMessage(message.Sender, text, channel.Name, message.SenderId));
             foreach (var member in channel.Members.Where(m => m.UserId != message.SenderId))
@@ -167,7 +188,8 @@ public sealed class OsuWebChatBridge : BackgroundService
                 member.Enqueue(framed);
                 delivered++;
             }
-            _chatLog.Record(message.SenderId, message.Sender, channel.Name, message.Content, origin: ChatOrigin.Website);
+            if (FirstToLog(message.MessageId))
+                _chatLog.Record(message.SenderId, message.Sender, channel.Name, message.Content, origin: ChatOrigin.Website);
         }
         else if (message.TargetId is { } targetId)
         {
@@ -178,7 +200,8 @@ public sealed class OsuWebChatBridge : BackgroundService
                 recipient.Enqueue(Frame(new BanchoMessage(message.Sender, text, recipient.Presence.Username, message.SenderId)));
                 delivered++;
             }
-            _chatLog.Record(message.SenderId, message.Sender, recipient?.Presence.Username ?? (targetId == BanchoBot.UserId ? BanchoBot.Name : $"#{targetId}"), message.Content, targetId);
+            if (FirstToLog(message.MessageId))
+                _chatLog.Record(message.SenderId, message.Sender, recipient?.Presence.Username ?? (targetId == BanchoBot.UserId ? BanchoBot.Name : $"#{targetId}"), message.Content, targetId);
         }
 
         return delivered;
@@ -229,13 +252,28 @@ public sealed class OsuWebChatBridge : BackgroundService
             {
                 Deliver(message);
                 if (IsForBanchoBot(message))
-                    _ = AnswerWebsiteCommandAsync(message, CancellationToken.None);
+                    _ = AnswerHereAsync(message);
             }
         }
         catch (JsonException ex)
         {
             _logger.LogWarning(ex, "Ignoring an unreadable website chat message.");
         }
+    }
+
+    // Every node gets the website's messages: with the cluster on (docs/scaling.md), a command is answered by the node
+    // the caller's game session is on, or by the leader when they aren't in-game.
+    private async Task AnswerHereAsync(WebChatMessage message)
+    {
+        if (_leadership is { Clustered: true } leadership && _players.GetByUserId(message.SenderId) is null)
+        {
+            if (!leadership.IsLeader)
+                return;
+            if (_players.Directory is { } directory
+                && await directory.WhereAsync(message.SenderId, CancellationToken.None).ConfigureAwait(false) is not null)
+                return;
+        }
+        await AnswerWebsiteCommandAsync(message, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>Whether BanchoBot answers a website message: any PM to it, or a <c>!</c>command in a game channel.</summary>
@@ -265,12 +303,10 @@ public sealed class OsuWebChatBridge : BackgroundService
             if (message.Channel is { } lockName && _channels.Get(lockName) is { } lockChannel
                 && ChannelLocks.IsStaff(privileges) && ChannelLocks.Parse(message.Content) is bool lockIt)
             {
-                lockChannel.Locked = lockIt;
+                ChannelLocks.SetServerChannel(_channels, lockChannel, lockIt);
                 SetWebsiteModerated(lockChannel);
                 var lockReply = ChannelLocks.Reply(lockChannel.Name, lockIt, message.Content);
-                var lockFramed = Frame(new BanchoMessage(BanchoBot.Name, lockReply, lockChannel.Name, BanchoBot.UserId));
-                foreach (var member in lockChannel.Members)
-                    member.Enqueue(lockFramed);
+                _channels.Broadcast(lockChannel, Frame(new BanchoMessage(BanchoBot.Name, lockReply, lockChannel.Name, BanchoBot.UserId)));
                 _chatLog.Record(BanchoBot.UserId, BanchoBot.Name, lockChannel.Name, lockReply);
                 ForwardChannelMessage(BanchoBot.UserId, lockChannel.Name, lockReply);
                 return lockReply;
@@ -290,9 +326,8 @@ public sealed class OsuWebChatBridge : BackgroundService
 
             if (message.Channel is { } channelName && _channels.Get(channelName) is { } channel)
             {
-                var framed = Frame(new BanchoMessage(BanchoBot.Name, reply, channel.Name, BanchoBot.UserId));
-                foreach (var member in channel.Members)
-                    member.Enqueue(framed);
+                // Answered on one node only (OnWebsiteMessage): every node's members get it.
+                _channels.Broadcast(channel, Frame(new BanchoMessage(BanchoBot.Name, reply, channel.Name, BanchoBot.UserId)));
                 _chatLog.Record(BanchoBot.UserId, BanchoBot.Name, channel.Name, reply);
                 ForwardChannelMessage(BanchoBot.UserId, channel.Name, reply);
             }
@@ -423,7 +458,7 @@ public sealed class OsuWebChatBridge : BackgroundService
                 return true;
             }
 
-            // Staff-only channels (#announce) are moderated on the website too: only privileged users can post.
+            // Staff-only and locked channels (#announce, !lock) are moderated on the website too: only privileged users can post.
             await interop.EnsureChatChannelsAsync(
                 _channels.All.Select(c => (c.Name, c.Topic, c.StaffOnly || c.Locked)), cancellationToken).ConfigureAwait(false);
             _logger.LogInformation("Website chat linked: {Count} channel(s) available on the site.", _channels.All.Count);

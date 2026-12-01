@@ -124,18 +124,64 @@ public sealed class SendPrivateMessageHandler : IClientPacketHandler
 
         if (recipient is null)
         {
+            // Maybe online on another of the cluster's nodes (docs/scaling.md): that node delivers it, with the
+            // recipient's own rules (silenced, friends only, away), and answers the sender wherever they are.
+            context.Registry.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(ClusterKind, UserId: context.Player.UserId,
+                Text: System.Text.Json.JsonSerializer.Serialize(new ClusterPm(sender, target, text))));
             return;
         }
 
-        _chatLog?.Record(context.Player.UserId, sender, recipient.Presence.Username, text, recipient.UserId);
+        DeliverHere(recipient, context.Player.UserId, sender, target, text, _chatLog, reply => context.Response.WriteRaw(reply));
+    }
+
+    /// <summary>A PM whose recipient isn't on the sender's node (<see cref="TomYum.Server.Cluster.ClusterMessage.UserId"/>: the sender).</summary>
+    public const string ClusterKind = "bancho.pm";
+
+    /// <summary>A PM as it goes between nodes.</summary>
+    /// <param name="Sender">The sender's name.</param>
+    /// <param name="Target">The recipient's name, as typed.</param>
+    /// <param name="Text">The message.</param>
+    public sealed record ClusterPm(string Sender, string Target, string Text);
+
+    /// <summary>
+    /// Another node's PM: delivered when its recipient is on this node, refusals and the away line going back to the
+    /// sender wherever they are.
+    /// </summary>
+    public static void DeliverFromCluster(PlayerRegistry registry, ChatLog? chatLog, int senderId, ClusterPm pm)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(pm);
+        if (FindByName(registry, pm.Target) is not { } recipient)
+            return;
+        var now = DateTimeOffset.UtcNow;
+        var refusal = new BanchoPacketWriter(64);
+        if (recipient.IsSilenced(now))
+            WriteRefusal(refusal, ServerPacketId.TargetIsSilenced, recipient.Presence.Username);
+        else if (recipient.BlocksNonFriendDms && !recipient.Friends.Contains(senderId))
+            WriteRefusal(refusal, ServerPacketId.UserDmBlocked, recipient.Presence.Username);
+        if (refusal.ToArray() is { Length: > 0 } refused)
+        {
+            registry.EnqueueToUser(senderId, refused);
+            return;
+        }
+        DeliverHere(recipient, senderId, pm.Sender, pm.Target, pm.Text, chatLog, reply => registry.EnqueueToUser(senderId, reply));
+    }
+
+    // The recipient's side of a PM, on the node their session is on.
+    private static void DeliverHere(OnlinePlayer recipient, int senderId, string sender, string target, string text, ChatLog? chatLog,
+        Action<byte[]> replyToSender)
+    {
+        chatLog?.Record(senderId, sender, recipient.Presence.Username, text, recipient.UserId);
         var writer = new BanchoPacketWriter(128);
-        ChatEncoder.WriteMessage(writer, new BanchoMessage(sender, text, target, context.Player.UserId));
+        ChatEncoder.WriteMessage(writer, new BanchoMessage(sender, text, target, senderId));
         recipient.Enqueue(writer.ToArray());
 
         if (recipient.AwayMessage is { } away)
         {
-            ChatEncoder.WriteMessage(context.Response,
+            var reply = new BanchoPacketWriter(128);
+            ChatEncoder.WriteMessage(reply,
                 new BanchoMessage(recipient.Presence.Username, $"\u0001ACTION is away: {away}\u0001", sender, recipient.UserId));
+            replyToSender(reply.ToArray());
         }
     }
 
@@ -160,9 +206,11 @@ public sealed class SendPrivateMessageHandler : IClientPacketHandler
     }
 
     /// <summary>Resolves an online player by display name (case-insensitive), or <c>null</c>.</summary>
-    private static OnlinePlayer? FindByName(ClientPacketContext context, string name)
+    private static OnlinePlayer? FindByName(ClientPacketContext context, string name) => FindByName(context.Registry, name);
+
+    private static OnlinePlayer? FindByName(PlayerRegistry registry, string name)
     {
-        foreach (var player in context.Registry.All)
+        foreach (var player in registry.All)
         {
             if (string.Equals(player.Presence.Username, name, StringComparison.OrdinalIgnoreCase))
             {

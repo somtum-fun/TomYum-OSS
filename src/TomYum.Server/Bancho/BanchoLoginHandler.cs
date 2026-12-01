@@ -1,5 +1,6 @@
 using System.Globalization;
 using TomYum.Bancho;
+using TomYum.Server.Cluster;
 using TomYum.Domain.Entities;
 using TomYum.Domain.Repositories;
 using TomYum.Domain.Services;
@@ -417,7 +418,7 @@ public sealed class BanchoLoginHandler
         if (!tournament && _registry.GetByUserId(user.Id) is { IsIrc: false } online && user.Id != BanchoBot.UserId)
         {
             var sameDevice = device.Length > 0 && string.Equals(device, online.Device, StringComparison.OrdinalIgnoreCase);
-            if (!sameDevice && !online.ReconnectRequested && DateTimeOffset.UtcNow - online.LastActivityUtc < ActiveSessionWindow)
+            if (!MayReplace(online, device, DateTimeOffset.UtcNow))
             {
                 _logger.LogInformation("Login refused: {Username} (id {UserId}) is already online.", user.Username, user.Id);
                 await RecordLoginAsync(user.Id, "already_online", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
@@ -432,6 +433,24 @@ public sealed class BanchoLoginHandler
         // An IRC session gives way to the game: logged out properly, so it leaves its channels too.
         if (!tournament && _registry.GetByUserId(user.Id) is { IsIrc: true } irc)
             await LogOutAsync(irc).ConfigureAwait(false);
+
+        // Online on another of the cluster's nodes (docs/scaling.md): that node applies the same rule and
+        // logs its session out (or says no). A node that doesn't answer is taken to be gone.
+        if (!tournament && user.Id != BanchoBot.UserId && _registry.Bus is { Enabled: true } bus
+            && _registry.Directory is { } directory
+            && await directory.WhereAsync(user.Id, cancellationToken).ConfigureAwait(false) is { } node && node != bus.NodeId)
+        {
+            var answer = await bus.AskAsync(new ClusterMessage(ReplaceKind, UserId: user.Id, Text: device), node,
+                TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            if (answer is { Flag: false })
+            {
+                _logger.LogInformation("Login refused: {Username} (id {UserId}) is already online (on {Node}).", user.Username, user.Id, node);
+                await RecordLoginAsync(user.Id, "already_online", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
+                return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, AlreadyOnlineNotice), null);
+            }
+            _logger.LogInformation("Login: {Username} (id {UserId})'s session on {Node} is {What}.", user.Username, user.Id, node,
+                answer is null ? "gone (no answer)" : "logged out");
+        }
 
         // Resolve the country for this session: prefer the live CF-IPCountry header, fall back
         // to the stored user country. If the stored country is "xx" and we have a real one
@@ -562,6 +581,15 @@ public sealed class BanchoLoginHandler
             LoginResponseBuilder.WriteStats(writer, other.Presence);
         }
 
+        // ...and those on the cluster's other nodes (docs/scaling.md); none when this node is alone.
+        foreach (var other in await _registry.RemoteOnlineAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (other.Presence.UserId == player.UserId || other.Restricted)
+                continue;
+            LoginResponseBuilder.WritePresence(writer, other.Presence);
+            LoginResponseBuilder.WriteStats(writer, other.Presence);
+        }
+
         if (_privateMessages is not null && !tournament)
             await WriteUnreadAsync(writer, _privateMessages, user, cancellationToken).ConfigureAwait(false);
 
@@ -600,6 +628,24 @@ public sealed class BanchoLoginHandler
         if (_services?.GetService<Packets.BanchoPacketDispatcher>() is null)
             return;
         await SessionEnd.LogOutAsync(player, _services, _logger).ConfigureAwait(false);
+    }
+
+    /// <summary>The question a node asks the node a player is online on, when they log in on the asking one.</summary>
+    public const string ReplaceKind = "bancho.replace-session";
+
+    /// <summary>
+    /// Whether a login from <paramref name="device"/> may log <paramref name="online"/> out: an IRC session, the same
+    /// machine, a session told to reconnect, or a quiet one (nothing for <see cref="ActiveSessionWindow"/>) gives way;
+    /// one still talking from another machine doesn't.
+    /// </summary>
+    public static bool MayReplace(OnlinePlayer online, string device, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(online);
+        ArgumentNullException.ThrowIfNull(device);
+        return online.IsIrc
+               || (device.Length > 0 && string.Equals(device, online.Device, StringComparison.OrdinalIgnoreCase))
+               || online.ReconnectRequested
+               || now - online.LastActivityUtc >= ActiveSessionWindow;
     }
 
     /// <summary>The login's machine, for <see cref="OnlinePlayer.Device"/>: its uninstall id, else its disk signature.</summary>

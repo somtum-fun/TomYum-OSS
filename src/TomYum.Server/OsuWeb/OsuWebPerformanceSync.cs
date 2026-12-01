@@ -75,10 +75,20 @@ public sealed class OsuWebPerformanceSync
     public Task<bool> FillAsync(BanchoPresence presence, int userId, int mode, CancellationToken cancellationToken = default) =>
         new PresenceStats(_userStats, _mirror).FillAsync(presence, userId, mode, cancellationToken: cancellationToken);
 
+    /// <summary>A stats refresh for a player whose session is on another node (<see cref="RefreshPresenceAsync"/>).</summary>
+    public const string StatsKind = "bancho.stats-refresh";
+
     /// <summary>Re-sends the player's stats (the website's, see <see cref="PresenceStats"/>) to everyone in-game, if they're online in <paramref name="mode"/>.</summary>
     public async Task RefreshPresenceAsync(int userId, int mode, CancellationToken cancellationToken = default)
     {
-        if (_registry.GetByUserId(userId) is not { } player || player.Presence.GameMode != mode)
+        if (_registry.GetByUserId(userId) is not { } player)
+        {
+            // Their session may be on another of the cluster's nodes (docs/scaling.md): that node does it.
+            _registry.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(StatsKind, UserId: userId,
+                Text: mode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            return;
+        }
+        if (player.Presence.GameMode != mode)
             return;
 
         var stats = await _userStats.GetOrCreateAsync(userId, mode, cancellationToken).ConfigureAwait(false);
@@ -133,18 +143,22 @@ public sealed class OsuWebPerformanceWatcher : BackgroundService
                 if (DateTimeOffset.UtcNow < nextPlayers)
                     continue;
                 nextPlayers = DateTimeOffset.UtcNow + PlayerInterval;
-                foreach (var player in _registry.All)
+                // Everyone online: here, and on the cluster's other nodes (docs/scaling.md; this job runs on the leader).
+                var online = _registry.All.Select(p => p.Presence)
+                    .Concat((await _registry.RemoteOnlineAsync(stoppingToken).ConfigureAwait(false)).Select(e => e.Presence))
+                    .ToArray();
+                foreach (var presence in online)
                 {
-                    var mode = player.Presence.GameMode;
-                    if (player.UserId <= 1 || !OsuWebScores.IsMirrored(mode))
+                    var mode = presence.GameMode;
+                    if (presence.UserId <= 1 || !OsuWebScores.IsMirrored(mode))
                         continue;
 
                     // Anything on the panel may have moved (their lazer plays, or someone passing them in rank).
-                    await sync.ApplyAsync(player.UserId, mode, recompute: false, stoppingToken).ConfigureAwait(false);
-                    var shown = PresenceStats.Snapshot(player.Presence);
-                    var fresh = new BanchoPresence { UserId = player.UserId, Username = player.Presence.Username };
-                    if (await sync.FillAsync(fresh, player.UserId, mode, stoppingToken).ConfigureAwait(false) && PresenceStats.Snapshot(fresh) != shown)
-                        await sync.RefreshPresenceAsync(player.UserId, mode, stoppingToken).ConfigureAwait(false);
+                    await sync.ApplyAsync(presence.UserId, mode, recompute: false, stoppingToken).ConfigureAwait(false);
+                    var shown = PresenceStats.Snapshot(presence);
+                    var fresh = new BanchoPresence { UserId = presence.UserId, Username = presence.Username };
+                    if (await sync.FillAsync(fresh, presence.UserId, mode, stoppingToken).ConfigureAwait(false) && PresenceStats.Snapshot(fresh) != shown)
+                        await sync.RefreshPresenceAsync(presence.UserId, mode, stoppingToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)

@@ -15,8 +15,15 @@ public sealed class TournamentMatchInfoHandler : IClientPacketHandler
     public Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (TournamentWatching.Find(context) is { } match)
+        var match = TournamentWatching.Find(context);
+        if (match is not null)
             context.Response.WriteRaw(MatchBroadcast.EncodeMatch(ServerPacketId.UpdateMatch, match, sendPassword: false));
+        // Which match a tournament manager asks about, and whether it got an answer (tourney debugging; Debug level).
+        context.Services.GetService<ILoggerFactory>()?.CreateLogger<TournamentMatchInfoHandler>().LogDebug(
+            "Match info request from {User} (tournament window: {Window}) for match {MatchId}: {Result}",
+            context.Player.Presence.Username, context.Player.IsTournamentClient,
+            context.Payload.Length >= 4 ? new BanchoPacketReader(context.Payload.Span).ReadInt32() : -1,
+            match is null ? "no such match" : "answered");
         return Task.CompletedTask;
     }
 }
@@ -107,13 +114,13 @@ internal static class TournamentWatching
     }
 
     /// <summary>Stops following the watched match (its state and chat); false when it followed none.</summary>
-    public static bool Stop(OnlinePlayer player, MatchRegistry matches)
+    public static bool Stop(OnlinePlayer player, MatchRegistry? matches)
     {
         if (player.WatchingMatchId is not { } id)
             return false;
         player.WatchingMatchId = null;
         player.LeaveChannel("#multiplayer");
-        if (matches.Get(id) is { } match)
+        if (matches?.Get(id) is { } match)
         {
             lock (match.SyncRoot)
                 match.TournamentWatchers.Remove(player);

@@ -64,10 +64,20 @@ public static class AdminAccountEndpoints
     /// <summary>Kicks the player's stable session (the client reconnects, and logs in again under the new rules).</summary>
     internal static IResult Disconnect(int userId, DisconnectRequest? request, PlayerRegistry players)
     {
+        var message = string.IsNullOrWhiteSpace(request?.Message) ? "You were disconnected by staff." : request.Message;
         if (players.GetByUserId(userId) is not { } player)
-            return Results.Ok(new { online = false });
+        {
+            // Their session may be on another of the cluster's nodes (docs/scaling.md): a RESTART reaches it there.
+            if (players.Bus is not { Enabled: true })
+                return Results.Ok(new { online = false });
+            var writer = new BanchoPacketWriter(256);
+            writer.WriteStringPacket(ServerPacketId.Notification, message);
+            writer.WritePacket(ServerPacketId.Restart, w => w.WriteInt32(0));
+            players.EnqueueToUser(userId, writer.ToArray());
+            return Results.Ok(new { online = (bool?)null });
+        }
 
-        player.RequestReconnect(string.IsNullOrWhiteSpace(request?.Message) ? "You were disconnected by staff." : request.Message);
+        player.RequestReconnect(message);
         return Results.Ok(new { online = true });
     }
 

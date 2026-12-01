@@ -48,8 +48,8 @@ public static partial class StableClientEndpoints
         app.MapPost("/web/osu-error.php", HandleClientErrorAsync).RequireHost(hosts).DisableAntiforgery().RequireRateLimiting(AddressLimits.ClientErrors);
         app.MapGet("/web/check-updates.php", (HttpContext context) =>
             Results.Redirect("https://osu.ppy.sh/web/check-updates.php" + context.Request.QueryString.Value)).RequireHost(hosts);
-        // An old build patched to ask here instead of osu!'s own check-updates (which lists today's official files, and
-        // would replace the patched game with them): an empty list, never an update.
+        // Our rebuilt 2014–2015 builds ask here instead (their updater would otherwise take ppy's current file list,
+        // and with it today's osu!.exe over our patched build): an empty list, never an update.
         app.MapGet("/web/check-updates-legacy.php", () => Results.Text("[]", "application/json")).RequireHost(hosts);
         // Old clients' update checks (docs/old-clients.md): never an update, the build stays as it is.
         // Without an answer a 2014 build waits on "Receiving data..." for good.
@@ -322,7 +322,8 @@ public static partial class StableClientEndpoints
         {
             // Builds up to 2015 style supporters' comments by "subscriber" (today's by "supporter").
             var oldClient = DirectEndpoints.CameOverPlainHttp(context.Request)
-                || context.RequestServices.GetService<PlayerRegistry>()?.GetByUserId(user.Id) is { Build.IsLegacy: true };
+                || (context.RequestServices.GetService<PlayerRegistry>() is { } onlinePlayers
+                    && await onlinePlayers.FindAsync(user.Id, context.RequestAborted).ConfigureAwait(false) is { Build.IsLegacy: true });
             var users = context.RequestServices.GetRequiredService<IUserRepository>();
             var lines = new List<string>();
             foreach (var comment in await comments.ForPlayAsync(setId, beatmapId, scoreId, cancellationToken).ConfigureAwait(false))
@@ -353,7 +354,10 @@ public static partial class StableClientEndpoints
         };
         if (targetId <= 0)
             return Results.BadRequest();
-        if (!CommentLimit.TryTake(user.Id))
+        var commentRedis = context.RequestServices.GetService<TomYum.Server.Cluster.ClusterLeadership>() is { Clustered: true }
+            ? context.RequestServices.GetService<StackExchange.Redis.IConnectionMultiplexer>()
+            : null;
+        if (!await CommentLimit.TryTakeAsync(user.Id, "comments", commentRedis).ConfigureAwait(false))
             return Results.Text(string.Empty, "text/plain");
         // Colours are a supporter perk; osu! sends them as hex without the #.
         var colour = form["f"].ToString().TrimStart('#');
@@ -395,7 +399,11 @@ public static partial class StableClientEndpoints
             return Results.Unauthorized();
         if (form.Files.GetFile("ss") is not { Length: > 0 and <= MaxScreenshotBytes } upload)
             return Results.BadRequest();
-        if (!ScreenshotLimit.TryTake(user.Id))
+        // The cluster's limit, not each node's (docs/scaling.md): counted in Redis when clustered.
+        var limitRedis = context.RequestServices.GetService<TomYum.Server.Cluster.ClusterLeadership>() is { Clustered: true }
+            ? context.RequestServices.GetService<StackExchange.Redis.IConnectionMultiplexer>()
+            : null;
+        if (!await ScreenshotLimit.TryTakeAsync(user.Id, "screenshots", limitRedis).ConfigureAwait(false))
             return Results.Text(string.Create(CultureInfo.InvariantCulture, $"You've uploaded {ScreenshotsPerHour} screenshots in the last hour. Please wait a little before uploading more."), "text/plain", statusCode: StatusCodes.Status429TooManyRequests);
 
         using var buffer = new MemoryStream();
@@ -418,7 +426,7 @@ public static partial class StableClientEndpoints
         if (!ScreenshotName().IsMatch(file))
             return Results.NotFound();
         var path = Path.Combine(ScreenshotDirectory(configuration), file);
-        // On disk, or fetched from the object store (docs/object-storage.md).
+        // Here, or fetched from the cluster's shared store (docs/scaling.md).
         var here = SharedFiles.Current is { } shared
             ? await shared.FetchAsync(TomYum.Storage.AssetType.Screenshot, "screenshots/" + file, path, cancellationToken).ConfigureAwait(false)
             : File.Exists(path);

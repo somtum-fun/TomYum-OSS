@@ -1,0 +1,775 @@
+#!/usr/bin/env python3
+"""tomyum-cluster: run TomYum on several VMs, on any cloud, behind Cloudflare.
+
+One main node runs the whole stack (deploy/production: website, database, Redis, spectator, ...) plus a TomYum
+node; every other node runs a TomYum node and the same front (host Caddy with the Cloudflare origin certificate,
+then the stack's Caddy), so Cloudflare may send any request to any node. Nodes reach the main node over a
+WireGuard mesh (or a private network they share). Run it from a machine that can ssh to every node and has the
+TomYum image (docker), e.g. this repo's build machine. See README.md next to it.
+
+  tomyum-cluster status                 every node: up, health, version, players
+  tomyum-cluster mesh                   set up (or refresh) the WireGuard mesh on every node
+  tomyum-cluster main                   (re)configure the main node for the cluster and restart what changed
+  tomyum-cluster add NODE               set up a new VM listed in the config and put it behind Cloudflare
+  tomyum-cluster deploy [NODE...]       ship the TomYum image and restart nodes one at a time
+  tomyum-cluster route                  rewrite every front's routing (after adding or removing nodes)
+  tomyum-cluster lb                     point Cloudflare at the fronts (DNS round robin, or a Cloudflare Load Balancer)
+  tomyum-cluster remove NODE            take a node out of Cloudflare and the routing, then stop it
+"""
+import argparse
+import configparser
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STACK = "~/TomYum/deploy/production"  # where the main node's stack is (as in deploy/production)
+NODE_DIR = "~/tomyum-node"                        # a non-main node's own files
+MESH_PORT = 51820
+# What the main node publishes on its cluster address for the other nodes: service -> (published port, container port).
+MAIN_PORTS = {"db": (3306, 3306), "redis": (6379, 6379), "osu-web": (8080, 8080),
+              "pp-sidecar": (9000, 9000), "spectator": (8082, 80)}
+MAIN_SERVER_PORT = 8081  # the main node's TomYum (8080 is the website there)
+WORKERS_DIR = "~/tomyum-workers"                   # the workers node's own files
+# What a workers node (role = workers) takes off the main node: search, the score queues, replay checks and the
+# difficulty lookups. It publishes these on its cluster address: service -> (published port, container port).
+WORKER_SERVICES = ["elasticsearch", "score-indexer", "score-processor", "beatmap-difficulty-lookup-cache"]
+WORKER_PORTS = {"elasticsearch": (9200, 9200), "beatmap-difficulty-lookup-cache": (8080, 8080)}
+NODE_SERVER_PORT = 8080
+
+
+def die(message):
+    print("tomyum-cluster: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def say(message):
+    print(message, flush=True)
+
+
+# ---------------------------------------------------------------- config
+
+class Node:
+    def __init__(self, name, section, cluster):
+        self.name = name
+        self.ssh = section.get("ssh") or die(f"node {name}: ssh = user@host is missing")
+        self.public_ip = section.get("public_ip") or self.ssh.split("@")[-1]
+        self.private_ip = section.get("private_ip", "")
+        self.mesh_ip = section.get("mesh_ip", "")
+        self.cloud = section.get("cloud", "other")
+        self.pool = section.get("pool", self.cloud)
+        self.main = section.getboolean("main", fallback=False)
+        # tomyum (a TomYum node, the default) or workers (search, score queues, replay checks; no TomYum).
+        self.role = section.get("role", "tomyum")
+        if self.role not in ("tomyum", "workers"):
+            die(f"node {name}: role is tomyum or workers")
+        if self.main and self.role == "workers":
+            die(f"node {name}: the main node can't be the workers node")
+        self.enabled = section.getboolean("enabled", fallback=True)
+        self.mesh = cluster.mesh
+        if self.mesh and not self.mesh_ip:
+            die(f"node {name}: mesh_ip is missing (mesh = wireguard)")
+        if not self.mesh and not self.private_ip:
+            die(f"node {name}: private_ip is missing (mesh = none: the nodes share a private network)")
+
+    @property
+    def addr(self):
+        """Where the other nodes reach this one."""
+        return self.mesh_ip if self.mesh else self.private_ip
+
+    @property
+    def server_port(self):
+        return MAIN_SERVER_PORT if self.main else NODE_SERVER_PORT
+
+    def __repr__(self):
+        return self.name
+
+
+class Cluster:
+    def __init__(self, path):
+        if not os.path.exists(path):
+            die(f"no config at {path} (copy cluster.example.ini there and fill it in)")
+        parser = configparser.ConfigParser()
+        parser.read(path)
+        c = parser["cluster"]
+        self.path = path
+        self.domain = c.get("domain") or die("[cluster] domain is missing")
+        self.mesh = c.get("mesh", "wireguard") == "wireguard"
+        self.image = c.get("image", "tomyum-server:latest")
+        self.image_from = c.get("image_from", "")  # ssh host that has the image ("" = this machine)
+        self.cert = c.get("cert", "/etc/caddy/certs/" + self.domain)  # .pem and .key, on the main node
+        self.main_only_plugins = [p.strip() for p in c.get("main_only_plugins", "").split(",") if p.strip()]
+        self.lb_mode = c.get("lb", "dns")  # dns | loadbalancer | none
+        # How Cloudflare reaches a node: caddy (a host Caddy with the origin certificate, spread by `lb`) or tunnel
+        # (the main node's Cloudflare Tunnel: a connector on every node, Cloudflare spreads requests over them).
+        # Where the main node's stack (deploy/production) is.
+        global STACK
+        STACK = c.get("stack", STACK)
+        self.front = c.get("front", "caddy")
+        if self.front not in ("caddy", "tunnel"):
+            die("[cluster] front is caddy or tunnel")
+        if self.front == "tunnel" and self.lb_mode != "none":
+            die("[cluster] front = tunnel spreads requests itself: set lb = none")
+        self.lb_hosts = [h.strip() for h in c.get("lb_hosts", "").split(",") if h.strip()]
+        self.cf_token_file = os.path.expanduser(c.get("cloudflare_token_file", ""))
+        self.cf_zone = c.get("cloudflare_zone_id", "")
+        self.cf_account = c.get("cloudflare_account_id", "")
+        self.fronts = {}  # extra origins: a cloud load balancer standing for some nodes
+        self.peers = {}   # [peer NAME]: machines on the mesh that aren't nodes
+        self.nodes = []
+        for name in parser.sections():
+            if name.startswith("node "):
+                self.nodes.append(Node(name[5:].strip(), parser[name], self))
+            elif name.startswith("peer "):
+                sp = parser[name]
+                self.peers[name[5:].strip()] = {"public_key": sp.get("public_key") or die(f"{name}: public_key is missing"),
+                                                "allowed_ips": sp.get("allowed_ips") or die(f"{name}: allowed_ips is missing"),
+                                                "endpoint": sp.get("endpoint", "")}
+            elif name.startswith("front "):
+                s = parser[name]
+                self.fronts[name[6:].strip()] = {"address": s.get("address"), "pool": s.get("pool", "default"),
+                                                 "nodes": [n.strip() for n in s.get("nodes", "").split(",") if n.strip()]}
+        mains = [n for n in self.nodes if n.main]
+        if len(mains) != 1:
+            die("exactly one node needs main = true")
+        self.main = mains[0]
+
+    def node(self, name):
+        for n in self.nodes:
+            if n.name == name:
+                return n
+        die(f"no node {name} in {self.path}")
+
+    @property
+    def live(self):
+        """The TomYum nodes that are on (the workers node serves no players)."""
+        return [n for n in self.nodes if n.enabled and n.role == "tomyum"]
+
+    @property
+    def routed(self):
+        """The TomYum nodes that are on and set up (the main node, and nodes `add` has reached): the routing's. A node
+        listed in the config but not added yet is left out until it is."""
+        if not hasattr(self, "_routed"):
+            self._routed = [n for n in self.live
+                            if n.main or ssh(n, f"test -f {NODE_DIR}/docker-compose.yml", check=False) == 0]
+        return self._routed
+
+    @property
+    def meshed(self):
+        """Every node that's on, the workers node included."""
+        return [n for n in self.nodes if n.enabled]
+
+    @property
+    def workers(self):
+        found = [n for n in self.nodes if n.enabled and n.role == "workers"]
+        if len(found) > 1:
+            die("only one node may have role = workers")
+        return found[0] if found else None
+
+
+# ---------------------------------------------------------------- shell
+
+def run(cmd, check=True, capture=False, input_bytes=None):
+    """A local bash command."""
+    result = subprocess.run(["bash", "-o", "pipefail", "-c", cmd], input=input_bytes,
+                            stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None)
+    if check and result.returncode != 0:
+        die(f"failed ({result.returncode}): {cmd[:200]}" + (("\n" + result.stderr.decode()[-2000:]) if capture and result.stderr else ""))
+    return result.stdout.decode() if capture else result.returncode
+
+
+def ssh(node, script, check=True, capture=False, input_bytes=None):
+    """A bash script on a node (as its ssh user, sudo for root)."""
+    remote = "bash -o pipefail -c " + shlex.quote(script)
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", node.ssh, remote]
+    result = subprocess.run(cmd, input=input_bytes, stdout=subprocess.PIPE if capture else None,
+                            stderr=subprocess.PIPE if capture else None)
+    if check and result.returncode != 0:
+        die(f"{node}: failed ({result.returncode}): {script[:300]}" + (("\n" + result.stderr.decode()[-2000:]) if capture and result.stderr else ""))
+    return result.stdout.decode() if capture else result.returncode
+
+
+def put(node, path, content, mode="600", sudo=False, inplace=False):
+    """Writes content to a file on a node. `inplace`: into the same file (inode), for a file a running container
+    bind-mounts on its own (a Caddyfile): a renamed-over file stays the old one inside the container."""
+    target = path
+    finish = (f"cat {target}.new > {target} && chmod {mode} {target} && rm {target}.new" if inplace
+              else f"mv {target}.new {target}")
+    script = (f"umask 077; mkdir -p \"$(dirname {target})\"; cat > {target}.new && chmod {mode} {target}.new && {finish}"
+              if not sudo else
+              f"sudo mkdir -p \"$(dirname {target})\"; sudo tee {target}.new >/dev/null && sudo chmod {mode} {target}.new && sudo mv {target}.new {target}")
+    ssh(node, script, input_bytes=content.encode() if isinstance(content, str) else content)
+
+
+def wait_health(node, timeout=240):
+    """Waits for the node's TomYum to answer its health check (on its cluster address)."""
+    url = f"http://{node.addr}:{node.server_port}/health"
+    for _ in range(timeout // 4):
+        if ssh(node, f"curl -fsS -m 3 -o /dev/null {url} 2>/dev/null", check=False) == 0:
+            return True
+        time.sleep(4)
+    return False
+
+
+# ---------------------------------------------------------------- mesh
+
+def cmd_mesh(cluster, args):
+    if not cluster.mesh:
+        die("mesh = none in the config: the nodes use their private network")
+    keys = {}
+    for n in cluster.meshed:
+        say(f"{n}: WireGuard")
+        keys[n.name] = ssh(n, """
+            command -v wg >/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard-tools >/dev/null)
+            sudo test -f /etc/wireguard/tomyum.key || (umask 077; wg genkey | sudo tee /etc/wireguard/tomyum.key >/dev/null)
+            # Containers publish ports on the mesh address: let them bind it before the mesh is up, and start
+            # Docker after WireGuard at boot.
+            echo 'net.ipv4.ip_nonlocal_bind = 1' | sudo tee /etc/sysctl.d/90-tomyum-cluster.conf >/dev/null && sudo sysctl -q -p /etc/sysctl.d/90-tomyum-cluster.conf
+            sudo mkdir -p /etc/systemd/system/docker.service.d && printf '[Unit]\nWants=wg-quick@tomyum.service\nAfter=wg-quick@tomyum.service\n' | sudo tee /etc/systemd/system/docker.service.d/tomyum-cluster.conf >/dev/null && sudo systemctl daemon-reload
+            sudo cat /etc/wireguard/tomyum.key | wg pubkey""", capture=True).strip()
+    for n in cluster.meshed:
+        peers = "".join(
+            f"\n[Peer]\n# {p.name} ({p.cloud})\nPublicKey = {keys[p.name]}\nAllowedIPs = {p.mesh_ip}/32\n"
+            f"Endpoint = {p.public_ip}:{MESH_PORT}\nPersistentKeepalive = 25\n"
+            for p in cluster.meshed if p is not n)
+        # Machines on the mesh that aren't nodes ([peer NAME]: a bastion, monitoring, a load generator).
+        peers += "".join(
+            f"\n[Peer]\n# {name} (peer)\nPublicKey = {e['public_key']}\nAllowedIPs = {e['allowed_ips']}\n"
+            + (f"Endpoint = {e['endpoint']}\n" if e["endpoint"] else "") + "PersistentKeepalive = 25\n"
+            for name, e in cluster.peers.items())
+        conf = (f"# tomyum-cluster: the cluster's WireGuard mesh (written by tomyum-cluster mesh)\n[Interface]\n"
+                f"Address = {n.mesh_ip}/24\nListenPort = {MESH_PORT}\nPostUp = wg set %i private-key /etc/wireguard/tomyum.key\n{peers}")
+        old = ssh(n, "sudo cat /etc/wireguard/tomyum.conf 2>/dev/null", check=False, capture=True)
+        if old == conf and ssh(n, "ip link show tomyum >/dev/null 2>&1", check=False) == 0:
+            continue
+        put(n, "/etc/wireguard/tomyum.conf", conf, sudo=True)
+        # Running already: apply the change in place (wg syncconf, with the key added, as the file has none), so
+        # adding a node doesn't cut every other node's traffic. Not running yet: start it.
+        ssh(n, "sudo systemctl enable -q wg-quick@tomyum && if ip link show tomyum >/dev/null 2>&1; then "
+               "sudo bash -c 'wg syncconf tomyum <(wg-quick strip tomyum | sed \"/^\\[Interface\\]/a PrivateKey = $(cat /etc/wireguard/tomyum.key)\")'"
+               " && for ip in $(sudo wg show tomyum allowed-ips | cut -f2 | tr ' ' '\\n'); do sudo ip route replace $ip dev tomyum; done; "
+               "else sudo systemctl restart wg-quick@tomyum; fi")
+    for n in cluster.meshed:
+        others = [p for p in cluster.meshed if p is not n]
+        if not others:
+            continue
+        out = ssh(n, "for ip in " + " ".join(p.mesh_ip for p in others) + "; do ping -c1 -W2 $ip >/dev/null && echo \"$ip ok\" || echo \"$ip FAIL\"; done", capture=True)
+        say(f"{n}: " + ", ".join(out.split("\n")).strip(", "))
+    say(f"Open UDP {MESH_PORT} between the nodes in each cloud's firewall if a peer says FAIL.")
+
+
+# ---------------------------------------------------------------- routing (the stack's Caddyfile)
+
+def stack_caddyfile(cluster, base, me):
+    """The stack Caddyfile for node `me`: polls to the node their token names, the rest shared out; on a node other
+    than main, the website and spectator are the main node's."""
+    others = [n for n in cluster.routed if n is not me]
+    lines = ["\tmap {http.request.header.osu-token} {tomyum_node} {"]
+    for n in cluster.routed:
+        lines.append(f"\t\t~^{n.name}~ " + ("server:8080" if n is me else f"{n.addr}:{n.server_port}"))
+    lines.append("\t\tdefault 127.0.0.1:8090")
+    lines.append("\t}")
+    snippet = ("(tomyum) {\n\t# tomyum-cluster: a poll goes to the node its session token names; the rest (logins, web and\n"
+               "\t# lazer endpoints) is shared out by :8090 below.\n" + "\n".join(lines) +
+               "\n\treverse_proxy {tomyum_node} {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n"
+               "\t\t# A node that's gone (powered off) fails its players' polls in 2 s instead of the dial's long wait, so the\n"
+               "\t\t# game logs them in again elsewhere sooner.\n\t\ttransport http {\n\t\t\tdial_timeout 2s\n\t\t}\n\t}\n}")
+    old = "(tomyum) {\n\treverse_proxy server:8080 {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n\t}\n}"
+    if base.count(old) != 1:
+        die("the stack Caddyfile's (tomyum) snippet isn't the one this tool knows; update stack_caddyfile()")
+    text = base.replace(old, snippet)
+    if not me.main:
+        m = cluster.main
+        text = text.replace("osu-web:8080", f"{m.addr}:{MAIN_PORTS['osu-web'][0]}").replace("spectator:80", f"{m.addr}:{MAIN_PORTS['spectator'][0]}")
+    upstreams = " ".join(["server:8080"] + [f"{n.addr}:{n.server_port}" for n in others])
+    text += ("\n# tomyum-cluster: requests without a session token, round robin over every node. A node is taken out by\n"
+             "# its /health (every 5 s, out after 2 failures), or after 5 failed requests within 10 s: one slow request in a\n"
+             "# login storm must not take a healthy node out (with Caddy's default of one failure, it took them all out).\n"
+             "http://:8090 {\n\tbind 127.0.0.1\n"
+             f"\treverse_proxy {upstreams} {{\n\t\tlb_policy round_robin\n\t\tlb_try_duration 3s\n\t\tlb_try_interval 250ms\n"
+             "\t\thealth_uri /health\n\t\thealth_interval 5s\n\t\thealth_timeout 2s\n\t\thealth_fails 2\n"
+             "\t\tfail_duration 10s\n\t\tmax_fails 5\n"
+             "\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n"
+             "\t\ttransport http {\n\t\t\tdial_timeout 2s\n\t\t}\n\t}\n}\n")
+    return text
+
+
+def base_caddyfile(cluster):
+    return ssh(cluster.main, f"cat {STACK}/Caddyfile", capture=True)
+
+
+def reload_front(node, path):
+    if node.main:
+        ssh(node, f"cd {STACK} && sudo docker compose up -d caddy >/dev/null 2>&1; sudo docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -1")
+    else:
+        ssh(node, f"cd {NODE_DIR} && sudo docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -1")
+
+
+def cmd_route(cluster, args):
+    base = base_caddyfile(cluster)
+    for n in cluster.routed:
+        text = stack_caddyfile(cluster, base, n)
+        path = f"{STACK}/Caddyfile.cluster" if n.main else f"{NODE_DIR}/Caddyfile"
+        put(n, path, text, mode="644", inplace=True)
+        reload_front(n, path)
+        say(f"{n}: routing to {len(cluster.routed)} node(s)")
+
+
+# ---------------------------------------------------------------- the main node
+
+def stack_config(m):
+    """The main node's stack as it runs without the cluster overlay: its own compose file and the override, if any."""
+    return json.loads(ssh(m, f"cd {STACK} && sudo docker compose -f docker-compose.yml $(test -f docker-compose.override.yml && echo -f docker-compose.override.yml) --profile '*' config --format json", capture=True))
+
+
+def main_overlay(cluster, names=()):
+    """The main node's cluster overlay. `names`: every service of its stack (to point them at the workers node)."""
+    m = cluster.main
+    w = cluster.workers
+    # Only services the stack has (pp-sidecar and payments are optional): a compose overlay naming one that doesn't
+    # exist with ports alone is an invalid service.
+    ports = {k: v for k, v in MAIN_PORTS.items() if k in names and not (w and k in WORKER_SERVICES)}
+    services = {name: {"ports": [f"{m.addr}:{pub}:{inner}"]} for name, (pub, inner) in ports.items()}
+    if w:
+        # These run on the workers node now: off here (a profile nobody starts), and every other service finds
+        # them there by the same names.
+        for name in WORKER_SERVICES:
+            services[name] = {"profiles": ["on-workers-node"]}
+        for name in names:
+            if name not in WORKER_SERVICES:
+                services.setdefault(name, {})["extra_hosts"] = {h: w.addr for h in WORKER_SERVICES}
+    if "payments" in names:
+        services["payments"] = {"ports": [f"{m.addr}:8001:8001"]}
+    services["server"] = services.get("server", {}) | {"ports": [f"{m.addr}:{MAIN_SERVER_PORT}:8080"],
+                          "environment": {"TOMYUM_CLUSTER__ENABLED": "true", "TOMYUM_CLUSTER__NODEID": m.name,
+                                          "TOMYUM_CLUSTER__INTERNALURL": f"http://{m.addr}:{MAIN_SERVER_PORT}"}}
+    services["caddy"] = services.get("caddy", {}) | {"volumes": ["./Caddyfile.cluster:/etc/caddy/Caddyfile:ro"]}
+    header = (f"# tomyum-cluster: the main node ({m.name}) of a {len(cluster.live)}-node cluster. Written by tomyum-cluster main;\n"
+              f"# what the other nodes need is published on {m.addr} only (the cluster's {'mesh' if cluster.mesh else 'private network'}).\n")
+    return header + json.dumps({"services": services}, indent=2) + "\n"
+
+
+def cmd_main(cluster, args):
+    m = cluster.main
+    say(f"{m}: cluster overlay and routing")
+    names = list(stack_config(m)["services"])
+    put(m, f"{STACK}/docker-compose.cluster.yml", main_overlay(cluster, names), mode="644")
+    put(m, f"{STACK}/Caddyfile.cluster", stack_caddyfile(cluster, base_caddyfile(cluster), m), mode="644", inplace=True)
+    # The compose files the stack runs with: its own, the server's override (when there is one), then this.
+    ssh(m, f"""cd {STACK} && files="docker-compose.yml:$(test -f docker-compose.override.yml && echo docker-compose.override.yml:)docker-compose.cluster.yml"
+        if sudo grep -q '^COMPOSE_FILE=' .env; then sudo sed -i "s#^COMPOSE_FILE=.*#COMPOSE_FILE=$files#" .env; else echo "COMPOSE_FILE=$files" | sudo tee -a .env >/dev/null; fi
+        sudo docker compose config --quiet && {{ sudo docker compose up -d --no-build --remove-orphans 2>&1 | grep -E 'Recreat|Start|Remov|rror' | sort | uniq -c || true; }}""")
+    if cluster.workers:
+        # Started without the overlay's profile: stop what moved to the workers node.
+        ssh(m, f"cd {STACK} && sudo docker compose rm -sf {' '.join(WORKER_SERVICES)} 2>&1 | grep -c Removed || true")
+    if not wait_health(m):
+        die(f"{m}: TomYum didn't come back healthy")
+    say(f"{m}: healthy")
+
+
+# ---------------------------------------------------------------- a node
+
+def node_compose(cluster, node):
+    """A node's compose file, from the main node's resolved server service (same settings, its own identity)."""
+    m = cluster.main
+    config = json.loads(ssh(m, f"cd {STACK} && sudo docker compose config --format json", capture=True))
+    s = config["services"]["server"]
+    for key in ("build", "depends_on", "env_file", "networks", "container_name"):
+        s.pop(key, None)
+    s["image"] = cluster.image
+    s["ports"] = [f"{node.addr}:{NODE_SERVER_PORT}:8080"]
+    env = s["environment"]
+    env["TOMYUM_CLUSTER__ENABLED"] = "true"
+    env["TOMYUM_CLUSTER__NODEID"] = node.name
+    env["TOMYUM_CLUSTER__INTERNALURL"] = f"http://{node.addr}:{NODE_SERVER_PORT}"
+    # The main node's services, by the names the settings use.
+    s["extra_hosts"] = {h: m.addr for h in ("db", "redis", "osu-web", "pp-sidecar")}
+    if cluster.workers:
+        s["extra_hosts"].update({h: cluster.workers.addr for h in WORKER_SERVICES})
+    vols, binds = [], []
+    for v in s.get("volumes", []):
+        if v.get("type") == "bind":
+            if any(v["target"].endswith("/" + p) for p in cluster.main_only_plugins):
+                continue
+            vols.append(v)
+            binds.append(v["source"])
+        elif v["target"] == "/app/data":
+            vols.append({"type": "volume", "source": "server-data", "target": "/app/data"})
+        elif v["target"] == "/app/oauth-public.key":
+            # The website's public key (lazer logins); the path is set once the node's home is known.
+            vols.append({"type": "bind", "source": "oauth-public.key", "target": "/app/oauth-public.key", "read_only": True})
+    s["volumes"] = vols
+    caddy = {"image": "caddy:2", "restart": "unless-stopped", "ports": ["127.0.0.1:8880:80"],
+             "environment": {"DOMAIN": cluster.domain},
+             "volumes": [{"type": "bind", "source": "./Caddyfile", "target": "/etc/caddy/Caddyfile", "read_only": True},
+                         {"type": "volume", "source": "caddy-data", "target": "/data"}],
+             "depends_on": ["server"]}
+    doc = {"name": "tomyum-node", "services": {"server": s, "caddy": caddy}, "volumes": {"server-data": {}, "caddy-data": {}}}
+    if cluster.front == "tunnel":
+        # Another connector of the main node's tunnel (same token): its "http://caddy:80" is this node's front.
+        tunnel = config["services"].get("cloudflared") or die("front = tunnel, but the main node's stack has no cloudflared")
+        doc["services"]["cloudflared"] = {k: v for k, v in tunnel.items() if k in ("image", "restart", "command", "environment")} | {"depends_on": ["caddy"]}
+    return doc, binds
+
+
+def workers_compose(cluster, w):
+    """The workers node's compose file: the main node's own definitions of the moved services (same settings),
+    with the main node's database, Redis, website and TomYum reached over the cluster network."""
+    m = cluster.main
+    config = stack_config(m)
+    project = config.get("name", "tomyum")
+    services, images = {}, []
+    for name in WORKER_SERVICES:
+        s = config["services"].get(name)
+        if not s:
+            continue
+        if "build" in s:
+            s.setdefault("image", f"{project}-{name}")
+            images.append(s["image"])
+        for key in ("build", "depends_on", "env_file", "networks", "container_name", "profiles"):
+            s.pop(key, None)
+        s["extra_hosts"] = {h: m.addr for h in ("db", "redis", "osu-web", "server")}
+        env = s.get("environment") or {}
+        for k, v in list(env.items()):
+            # The main node's TomYum is on its cluster port there, not 8080.
+            if isinstance(v, str) and "server:8080" in v:
+                env[k] = v.replace("server:8080", f"server:{MAIN_SERVER_PORT}")
+        if name in WORKER_PORTS:
+            pub, inner = WORKER_PORTS[name]
+            s["ports"] = [f"{w.addr}:{pub}:{inner}"]
+        vols = []
+        for v in s.get("volumes", []):
+            if v.get("type") == "volume":
+                vols.append(v)
+        s["volumes"] = vols
+        services[name] = s
+    if "elasticsearch" in services:
+        # This machine is for the workers: give search more memory than the main node could spare.
+        services["elasticsearch"]["environment"]["ES_JAVA_OPTS"] = "-Xms2g -Xmx2g"
+    volumes = {v["source"]: {} for s in services.values() for v in s["volumes"]}
+    doc = {"name": "tomyum-workers", "services": services, "volumes": volumes}
+    return doc, images
+
+
+def cmd_workers(cluster, args):
+    """Sets up (or updates) the workers node, then moves the services off the main node."""
+    w = cluster.workers or die("no node with role = workers in the config")
+    m = cluster.main
+    say(f"{w}: Docker" + (", WireGuard" if cluster.mesh else ""))
+    ssh(w, """export DEBIAN_FRONTEND=noninteractive
+        command -v docker >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq docker.io docker-compose-v2 >/dev/null)
+        sudo systemctl enable -q --now docker
+        echo 'vm.max_map_count = 262144' | sudo tee /etc/sysctl.d/91-elasticsearch.conf >/dev/null && sudo sysctl -q -p /etc/sysctl.d/91-elasticsearch.conf""")
+    if cluster.mesh:
+        cmd_mesh(cluster, args)
+    doc, images = workers_compose(cluster, w)
+    for image in images:
+        say(f"{w}: image {image}")
+        run(f"ssh -o BatchMode=yes {m.ssh} 'sudo docker save {shlex.quote(image)} | gzip -1' | ssh -o BatchMode=yes {w.ssh} 'gunzip | sudo docker load >/dev/null'")
+    put(w, f"{WORKERS_DIR}/docker-compose.yml", f"# tomyum-cluster: {w.name}, the workers node (written by tomyum-cluster workers; secrets inside)\n" + json.dumps(doc, indent=2) + "\n")
+    say(f"{w}: starting {', '.join(doc['services'])}")
+    ssh(w, f"cd {WORKERS_DIR} && sudo docker compose up -d --remove-orphans 2>&1 | grep -E 'Start|Recreat|rror' | sort | uniq -c || true")
+    say(f"{w}: waiting for search")
+    ok = False
+    for _ in range(60):
+        if ssh(w, f"sudo docker compose -f {WORKERS_DIR}/docker-compose.yml ps elasticsearch --format '{{{{.Health}}}}' | grep -q healthy", check=False) == 0:
+            ok = True
+            break
+        time.sleep(5)
+    if not ok:
+        die(f"{w}: Elasticsearch isn't healthy (ssh {w.ssh} 'cd {WORKERS_DIR} && sudo docker compose logs elasticsearch')")
+    say(f"{m}: moving {', '.join(WORKER_SERVICES)} to {w}")
+    cmd_main(cluster, args)
+    for n in cluster.live:
+        # Only nodes already set up (tomyum-cluster add): a node listed but not added yet gets these settings when it is.
+        if not n.main and ssh(n, f"test -f {NODE_DIR}/docker-compose.yml", check=False) == 0:
+            sync_node_config(cluster, n)
+            ssh(n, f"cd {NODE_DIR} && sudo docker compose up -d server 2>&1 | tail -1")
+    # A new search index is empty: fill it from the database (users, beatmaps, forum; scores come from the indexer).
+    say(f"{m}: filling search on {w} (users, beatmaps, forum)")
+    # tomyum:es-ensure makes (and fills) any index that isn't there, as deploy.sh does; es:index-documents refreshes the rest.
+    ssh(m, f"cd {STACK} && sudo docker compose run --rm -T artisan tomyum:es-ensure </dev/null 2>&1 | grep -E '^Building|rror' ; "
+           f"sudo docker compose run --rm -T artisan es:index-documents --yes </dev/null 2>&1 | tail -2", check=False)
+    # Leaderboards read the `scores` alias; the indexer's queue writes scores_<SCHEMA> but only a full run points the
+    # alias at it, so a new search starts with every leaderboard failing (index_not_found). Point it now when it's missing.
+    schema = (doc["services"].get("score-indexer", {}).get("environment") or {}).get("SCHEMA", "1")
+    es = f"http://{w.addr}:{WORKER_PORTS['elasticsearch'][0]}"
+    ssh(m, f"for i in $(seq 1 30); do curl -fsS -o /dev/null {es}/scores_{schema} && break; sleep 2; done; "
+           f"curl -fsS -o /dev/null {es}/_alias/scores || curl -fsS -o /dev/null -XPOST {es}/_aliases -H 'Content-Type: application/json' "
+           f"-d '{{\"actions\":[{{\"add\":{{\"index\":\"scores_{schema}\",\"alias\":\"scores\"}}}}]}}'", check=False)
+    say(f"{w}: ready. Scores reach search through the indexer's queue; old scores: run the indexer once with 'all'.")
+
+
+def host_caddyfile(cluster, node):
+    """A non-main node's host Caddy: the main node's TLS sites for the game and website hosts, into the local front."""
+    m = cluster.main
+    d = cluster.domain
+    hosts = ", ".join(f"{h}.{d}" for h in cluster.lb_hosts)
+    plain = ", ".join(f"http://{h}.{d}" for h in cluster.lb_hosts if h not in ("api", "spectator", "assets"))
+    return f"""# tomyum-cluster: {node.name}'s front (written by tomyum-cluster add). TLS with the Cloudflare origin certificate,
+# then the node's stack Caddy (127.0.0.1:8880), which sends website requests to the main node ({m.name}).
+(site_tls) {{
+	tls /etc/caddy/certs/{d}.pem /etc/caddy/certs/{d}.key
+}}
+
+(tomyum_stack) {{
+	# Only Cloudflare may say who the player is (Cf-Connecting-Ip, CF-IPCountry).
+	@not_cloudflare not remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+	request_header @not_cloudflare -Cf-Connecting-Ip
+	request_header @not_cloudflare -CF-IPCountry
+	request_header @not_cloudflare -CF-Connecting-IPv6
+	header X-Robots-Tag "noindex"
+	reverse_proxy 127.0.0.1:8880
+}}
+
+{hosts} {{
+	import site_tls
+	request_body {{
+		max_size 110MB
+	}}
+	@stripe_webhook {{
+		host osu.{d}
+		method POST
+		path /payments/stripe/webhook
+	}}
+	handle @stripe_webhook {{
+		rewrite * /donate/stripe/webhook
+		reverse_proxy {m.addr}:8001
+	}}
+	handle {{
+		import tomyum_stack
+	}}
+}}
+
+# Old clients talk plain HTTP (TomYum docs/old-clients.md); on osu. only the game's paths.
+{plain} {{
+	request_body {{
+		max_size 110MB
+	}}
+	@website {{
+		host osu.{d}
+		not path /web/* /release/* /d/* /ss/* /difficulty-rating /forum/download.php /images/map-thumb/* /mp3/preview/* /mt/* /a/* /images/achievements/* /rating/*
+	}}
+	redir @website https://{{host}}{{uri}} permanent
+	import tomyum_stack
+}}
+"""
+
+
+def ship_image(cluster, nodes):
+    source = f"ssh {cluster.image_from} " if cluster.image_from else ""
+    for n in nodes:
+        say(f"{n}: image {cluster.image}")
+        run(f"{source}sudo docker save {shlex.quote(cluster.image)} | gzip -1 | ssh -o BatchMode=yes {n.ssh} 'gunzip | sudo docker load >/dev/null'")
+
+
+def sync_node_config(cluster, node):
+    """A node's compose file from the main node's settings, and the plugin and file folders it mounts (copied from
+    the main node, at the same paths): a plugin added or a setting changed there reaches the node."""
+    m = cluster.main
+    doc, binds = node_compose(cluster, node)
+    say(f"{node}: settings and {len(binds)} plugin/file folder(s) from {m}")
+    paths = " ".join(shlex.quote(b) for b in binds)
+    run(f"ssh -o BatchMode=yes {m.ssh} 'sudo tar -C / -cf - {paths} 2>/dev/null' | ssh -o BatchMode=yes {node.ssh} 'sudo tar -C / -xf -'")
+    run(f"ssh -o BatchMode=yes {m.ssh} 'sudo docker run --rm -v tomyum_osu-web-storage:/s:ro alpine cat /s/oauth-public.key' "
+        f"| ssh -o BatchMode=yes {node.ssh} 'mkdir -p {NODE_DIR} && cat > {NODE_DIR}/oauth-public.key && chmod 644 {NODE_DIR}/oauth-public.key'")
+    home = ssh(node, "echo $HOME", capture=True).strip()
+    for v in doc["services"]["server"]["volumes"]:
+        if v["target"] == "/app/oauth-public.key":
+            v["source"] = f"{home}/tomyum-node/oauth-public.key"
+    put(node, f"{NODE_DIR}/docker-compose.yml", "# tomyum-cluster: " + node.name + " (written by tomyum-cluster; secrets inside)\n" + json.dumps(doc, indent=2) + "\n")
+
+
+def cmd_add(cluster, args):
+    node = cluster.node(args.node)
+    m = cluster.main
+    if node.main:
+        die("the main node is set up with: tomyum-cluster main")
+    if node.role == "workers":
+        die("the workers node is set up with: tomyum-cluster workers")
+    tunnel = cluster.front == "tunnel"
+    say(f"{node}: Docker" + ("" if tunnel else ", Caddy") + (", WireGuard" if cluster.mesh else ""))
+    ssh(node, """
+        export DEBIAN_FRONTEND=noninteractive
+        command -v docker >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq docker.io docker-compose-v2 >/dev/null)
+        """ + ("" if tunnel else """command -v caddy >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq caddy >/dev/null)
+        """) + "sudo systemctl enable -q --now docker")
+    if cluster.mesh:
+        cmd_mesh(cluster, args)
+    sync_node_config(cluster, node)
+    put(node, f"{NODE_DIR}/Caddyfile", stack_caddyfile(cluster, base_caddyfile(cluster), node), mode="644", inplace=True)
+    # The origin certificate, then the host Caddy (not with a tunnel: its connector reaches the node's front itself).
+    for ext in (() if tunnel else ("pem", "key")):
+        run(f"ssh -o BatchMode=yes {m.ssh} 'sudo cat {cluster.cert}.{ext}' | ssh -o BatchMode=yes {node.ssh} "
+            f"'sudo mkdir -p /etc/caddy/certs && sudo tee /etc/caddy/certs/{cluster.domain}.{ext} >/dev/null && sudo chown root:caddy /etc/caddy/certs /etc/caddy/certs/{cluster.domain}.{ext} && sudo chmod 750 /etc/caddy/certs && sudo chmod 640 /etc/caddy/certs/{cluster.domain}.{ext}'")
+    if not tunnel:
+        put(node, "/etc/caddy/Caddyfile", host_caddyfile(cluster, node), mode="644", sudo=True)
+    ssh(node, "true" if tunnel else "sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile >/dev/null 2>&1 || (sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile; exit 1); sudo systemctl restart caddy")
+    ship_image(cluster, [node])
+    say(f"{node}: starting")
+    # TomYum first, and its front (Caddy, the tunnel's connector) only once it's healthy: a front up before it sends
+    # players' requests to a node that can't answer yet.
+    ssh(node, f"cd {NODE_DIR} && sudo docker compose up -d server 2>&1 | grep -E 'Start|rror' | sort | uniq -c || true")
+    if not wait_health(node):
+        die(f"{node}: TomYum isn't healthy (ssh {node.ssh} 'cd {NODE_DIR} && sudo docker compose logs server')")
+    ssh(node, f"cd {NODE_DIR} && sudo docker compose up -d 2>&1 | grep -E 'Start|rror' | sort | uniq -c || true")
+    say(f"{node}: healthy")
+    cmd_route(cluster, args)
+    if cluster.lb_mode != "none":
+        cmd_lb(cluster, args)
+
+
+def cmd_remove(cluster, args):
+    node = cluster.node(args.node)
+    if node.main:
+        die("the main node can't be removed")
+    node.enabled = False
+    if cluster.lb_mode != "none":
+        cmd_lb(cluster, args)
+    cmd_route(cluster, args)
+    say(f"{node}: stopping (its players reconnect to the others)")
+    ssh(node, f"cd {NODE_DIR} && sudo docker compose stop 2>&1 | tail -1", check=False)
+    say(f"Now set enabled = false for {node} in {cluster.path} (or delete it there).")
+
+
+def cmd_deploy(cluster, args):
+    targets = [cluster.node(n) for n in args.nodes] if args.nodes else cluster.live
+    ship_image(cluster, targets)
+    # One at a time: the others keep everyone playing (a node's players log in again elsewhere meanwhile).
+    for n in targets:
+        say(f"{n}: restarting")
+        if n.main:
+            ssh(n, f"cd {STACK} && sudo docker tag {shlex.quote(cluster.image)} tomyum-server:latest && sudo docker compose up -d --no-build server 2>&1 | tail -1")
+        else:
+            sync_node_config(cluster, n)
+            ssh(n, f"cd {NODE_DIR} && sudo docker compose up -d server 2>&1 | tail -1")
+        if not wait_health(n):
+            die(f"{n}: not healthy after the restart; stopping here (the others weren't touched)")
+        say(f"{n}: healthy")
+
+
+def cmd_status(cluster, args):
+    w = cluster.workers
+    if w:
+        out = ssh(w, f"cd {WORKERS_DIR} && sudo docker compose ps --format '{{{{.Service}}}}={{{{.State}}}}' | tr '\\n' ' '; cat /proc/loadavg | cut -d' ' -f1-3", check=False, capture=True) or ""
+        say(f"{w.name:10} {w.cloud:7} {w.public_ip:16} {w.addr:12} workers {out.strip()}")
+    for n in cluster.live:
+        if not n.enabled:
+            say(f"{n.name:10} disabled")
+            continue
+        url = f"http://{n.addr}:{n.server_port}/health"
+        out = ssh(n, f"curl -s -m 3 -o /dev/null -w '%{{http_code}} %{{time_total}}' {url}; echo; "
+                     f"sudo docker ps --filter label=com.docker.compose.service=server --format '{{{{.Image}}}} {{{{.Status}}}}' | head -1; "
+                     f"cat /proc/loadavg | cut -d' ' -f1-3", check=False, capture=True) or ""
+        lines = (out.strip().split("\n") + ["", "", ""])[:3]
+        say(f"{n.name:10} {n.cloud:7} {n.public_ip:16} {n.addr:12} {'main ' if n.main else 'node '} health {lines[0]:16} {lines[1]:40} load {lines[2]}")
+
+
+# ---------------------------------------------------------------- Cloudflare
+
+def cf(cluster, method, path, body=None):
+    if not cluster.cf_token_file or not os.path.exists(cluster.cf_token_file):
+        die("cloudflare_token_file isn't set or doesn't exist")
+    token = open(cluster.cf_token_file).read().strip()
+    request = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as e:
+        data = json.load(e)
+        die(f"Cloudflare {method} {path}: " + "; ".join(x.get("message", "") for x in data.get("errors", [])))
+
+
+def origins(cluster):
+    """What Cloudflare sends traffic to: each live node's public address, or a cloud load balancer standing for some."""
+    covered = {n for f in cluster.fronts.values() for n in f["nodes"]}
+    out = [(n.name, n.public_ip, n.pool) for n in cluster.live if n.name not in covered]
+    out += [(name, f["address"], f["pool"]) for name, f in cluster.fronts.items()
+            if any(cluster.node(x).enabled for x in f["nodes"])]
+    return out
+
+
+def cmd_lb(cluster, args):
+    zone = cluster.cf_zone or die("cloudflare_zone_id is missing")
+    hosts = [f"{h}.{cluster.domain}" for h in cluster.lb_hosts]
+    targets = origins(cluster)
+    if cluster.lb_mode == "dns":
+        # Free: several proxied A records per host; Cloudflare spreads requests over them (no health checks:
+        # take a dead node out with tomyum-cluster remove).
+        records = cf(cluster, "GET", f"/zones/{zone}/dns_records?per_page=500")["result"]
+        want = {ip for _, ip, _ in targets}
+        for host in hosts:
+            mine = [r for r in records if r["name"] == host and r["type"] in ("A", "CNAME")]
+            have = {r["content"]: r for r in mine if r["type"] == "A"}
+            for r in mine:
+                if r["type"] == "CNAME" or r["content"] not in want:
+                    cf(cluster, "DELETE", f"/zones/{zone}/dns_records/{r['id']}")
+            for ip in want - set(have):
+                cf(cluster, "POST", f"/zones/{zone}/dns_records", {"type": "A", "name": host, "content": ip, "proxied": True, "ttl": 1,
+                                                                   "comment": "tomyum-cluster"})
+        say(f"Cloudflare DNS: {len(hosts)} host(s) -> {', '.join(sorted(want))}")
+        return
+    if cluster.lb_mode != "loadbalancer":
+        die(f"lb = {cluster.lb_mode}: nothing to do")
+    account = cluster.cf_account or die("cloudflare_account_id is missing (lb = loadbalancer)")
+    monitors = cf(cluster, "GET", f"/accounts/{account}/load_balancers/monitors")["result"]
+    monitor = next((x for x in monitors if x.get("description") == "tomyum-cluster"), None)
+    monitor_body = {"description": "tomyum-cluster", "type": "https", "method": "GET", "path": "/health", "expected_codes": "200",
+                    "interval": 60, "timeout": 5, "retries": 2, "allow_insecure": True, "header": {"Host": [f"c.{cluster.domain}"]}}
+    monitor = (cf(cluster, "PUT", f"/accounts/{account}/load_balancers/monitors/{monitor['id']}", monitor_body) if monitor
+               else cf(cluster, "POST", f"/accounts/{account}/load_balancers/monitors", monitor_body))["result"]
+    pools = {p["name"]: p for p in cf(cluster, "GET", f"/accounts/{account}/load_balancers/pools")["result"]}
+    pool_ids = []
+    for pool in sorted({p for _, _, p in targets}):
+        name = f"tomyum-{pool}"
+        body = {"name": name, "monitor": monitor["id"], "minimum_origins": 1,
+                "origins": [{"name": o, "address": ip, "enabled": True, "weight": 1} for o, ip, p in targets if p == pool]}
+        result = (cf(cluster, "PUT", f"/accounts/{account}/load_balancers/pools/{pools[name]['id']}", body) if name in pools
+                  else cf(cluster, "POST", f"/accounts/{account}/load_balancers/pools", body))["result"]
+        pool_ids.append(result["id"])
+    lb_host = f"game.{cluster.domain}"
+    lbs = {x["name"]: x for x in cf(cluster, "GET", f"/zones/{zone}/load_balancers")["result"]}
+    body = {"name": lb_host, "default_pools": pool_ids, "fallback_pool": pool_ids[0], "proxied": True,
+            "steering_policy": "random", "session_affinity": "none"}
+    if lb_host in lbs:
+        cf(cluster, "PUT", f"/zones/{zone}/load_balancers/{lbs[lb_host]['id']}", body)
+    else:
+        cf(cluster, "POST", f"/zones/{zone}/load_balancers", body)
+    # Every game and website host is the load balancer.
+    records = cf(cluster, "GET", f"/zones/{zone}/dns_records?per_page=500")["result"]
+    for host in hosts:
+        for r in [r for r in records if r["name"] == host and r["type"] in ("A", "CNAME")]:
+            if not (r["type"] == "CNAME" and r["content"] == lb_host):
+                cf(cluster, "DELETE", f"/zones/{zone}/dns_records/{r['id']}")
+        if not any(r["name"] == host and r["type"] == "CNAME" and r["content"] == lb_host for r in records):
+            cf(cluster, "POST", f"/zones/{zone}/dns_records", {"type": "CNAME", "name": host, "content": lb_host, "proxied": True, "ttl": 1,
+                                                               "comment": "tomyum-cluster"})
+    say(f"Cloudflare Load Balancer {lb_host}: pools {', '.join(sorted({p for _, _, p in targets}))}; {len(hosts)} host(s) point at it")
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-c", "--config", default=os.environ.get("TOMYUM_CLUSTER_CONFIG", os.path.join(HERE, "cluster.ini")))
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("status", "mesh", "main", "route", "lb", "workers"):
+        sub.add_parser(name)
+    for name in ("add", "remove"):
+        sub.add_parser(name).add_argument("node")
+    deploy = sub.add_parser("deploy")
+    deploy.add_argument("nodes", nargs="*")
+    args = parser.parse_args()
+    cluster = Cluster(args.config)
+    {"status": cmd_status, "mesh": cmd_mesh, "main": cmd_main, "route": cmd_route, "lb": cmd_lb, "add": cmd_add,
+     "remove": cmd_remove, "deploy": cmd_deploy, "workers": cmd_workers}[args.command](cluster, args)
+
+
+if __name__ == "__main__":
+    main()

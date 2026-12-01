@@ -50,6 +50,16 @@ public sealed class OnlinePlayers
                 p.Presence.BeatmapId > 0 ? p.Presence.BeatmapId : null, p.Presence.Mode,
                 p.LastActivityUtc.UtcDateTime, p.Presence.Action is 2 or 12))
             .ToList();
+
+        // Stable players on the cluster's other nodes (docs/scaling.md), as of their last update there.
+        var elsewhere = (await _players.RemoteOnlineAsync(cancellationToken).ConfigureAwait(false))
+            .Where(e => e.Presence.UserId != BanchoBot.UserId && !e.Restricted)
+            .Select(e => new OnlineEntry(e.Presence.UserId, e.Presence.Username, OnlineClient.Stable,
+                string.IsNullOrEmpty(e.Presence.ActionInfo) ? null : e.Presence.ActionInfo,
+                e.Presence.BeatmapId > 0 ? e.Presence.BeatmapId : null, e.Presence.Mode,
+                DateTime.UtcNow, e.Presence.Action is 2 or 12));
+        if (_players.Bus is { Enabled: true })
+            online = online.Concat(elsewhere).OrderBy(p => p.Username, StringComparer.OrdinalIgnoreCase).ToList();
         var seen = online.Select(p => p.UserId).ToHashSet();
 
         using var scope = _scopes.CreateScope();

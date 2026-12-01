@@ -18,6 +18,9 @@ public sealed class MatchRegistry
     /// <summary>Where new rooms' history is written; none in tests.</summary>
     public MatchHistory? History { get; init; }
 
+    /// <summary>Rooms shared with the cluster's other nodes (null, or off: this node is alone).</summary>
+    public MatchCluster? Cluster { get; init; }
+
     /// <summary>Number of active matches.</summary>
     public int Count => _matches.Count;
 
@@ -33,12 +36,15 @@ public sealed class MatchRegistry
         for (var tries = 0; tries < ushort.MaxValue; tries++)
         {
             var id = unchecked((ushort)Interlocked.Increment(ref _nextId));
-            if (id == 0)
+            if (id == 0 || _matches.ContainsKey(id) || Cluster?.Claim(id) == false)
                 continue;
             var match = new Match(id, hostUserId, name, password, mapName, mapId, mapMd5,
-                mode, winCondition, teamType, freeMods, mods, seed) { History = History };
+                mode, winCondition, teamType, freeMods, mods, seed) { History = History, Cluster = Cluster };
             if (_matches.TryAdd(id, match))
+            {
+                Cluster?.Publish(match);
                 return match;
+            }
         }
         throw new InvalidOperationException("Every match id is taken.");
     }
@@ -61,5 +67,9 @@ public sealed class MatchRegistry
     }
 
     /// <summary>Removes the match. Idempotent.</summary>
-    public void Remove(ushort id) => _matches.TryRemove(id, out _);
+    public void Remove(ushort id)
+    {
+        if (_matches.TryRemove(id, out _))
+            Cluster?.Release(id);
+    }
 }

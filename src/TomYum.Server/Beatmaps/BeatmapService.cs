@@ -153,6 +153,35 @@ public sealed class BeatmapService : IDisposable
     /// </summary>
     public void SetStatusOverride(int beatmapId, RankedStatus status)
     {
+        SetStatusOverrideHere(beatmapId, status);
+        Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(StatusKind, UserId: beatmapId,
+            Text: ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>Staff changed a map's status on another of the cluster's nodes (docs/scaling.md): UserId the map, Text the status (none: cleared).</summary>
+    public const string StatusKind = "beatmaps.status";
+
+    /// <summary>The cluster's bus, set at startup (null, or off: this node is alone).</summary>
+    public TomYum.Server.Cluster.ClusterBus? Bus { get; private set; }
+
+    /// <summary>Takes the other nodes' status changes (once, at startup).</summary>
+    public void ListenToCluster(TomYum.Server.Cluster.ClusterBus bus)
+    {
+        ArgumentNullException.ThrowIfNull(bus);
+        if (!bus.Enabled)
+            return;
+        Bus = bus;
+        bus.Handle(StatusKind, m =>
+        {
+            if (int.TryParse(m.Text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var status))
+                SetStatusOverrideHere(m.UserId, (RankedStatus)status);
+            else
+                ClearStatusOverrideHere(m.UserId);
+        });
+    }
+
+    private void SetStatusOverrideHere(int beatmapId, RankedStatus status)
+    {
         _statusOverrides[beatmapId] = status;
         foreach (var (_, beatmap) in CachedEntries())
         {
@@ -170,6 +199,12 @@ public sealed class BeatmapService : IDisposable
     /// so the next one (or a <see cref="FetchSetAsync"/>) takes the osu! API's status again.
     /// </summary>
     public void ClearStatusOverride(int beatmapId)
+    {
+        ClearStatusOverrideHere(beatmapId);
+        Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(StatusKind, UserId: beatmapId));
+    }
+
+    private void ClearStatusOverrideHere(int beatmapId)
     {
         _statusOverrides.TryRemove(beatmapId, out _);
         foreach (var (md5, beatmap) in CachedEntries().ToList())

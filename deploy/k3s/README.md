@@ -16,8 +16,10 @@ k3s is a lightweight, conformant Kubernetes distribution — the manifests in
   `local-path` for primary persistence.
 - **Load balancer**: k3s bundles ServiceLB (Klipper). It is adequate for a single-node
   or homelab deployment; use a real LB (MetalLB / cloud LB) for multi-node.
-- **Resource limits**: set requests/limits on the server Deployment before scaling
-  replicas; the scaffold manifest omits them for readability.
+- **Several TomYum nodes**: the manifest's StatefulSet runs `replicas` nodes in cluster mode
+  (each pod's name is its node id; they share state through Redis, which is required). Change
+  `replicas` (or `kubectl -n tomyum scale statefulset tomyum-server --replicas=3`); a node leaving
+  costs its players one re-login. How it works and the measured capacity: `docs/scaling.md`.
 
 ## Quick start (single node, dev)
 
@@ -32,5 +34,5 @@ k3s ctr images import <(docker save tomyum/server:dev)
 kubectl apply -f deploy/k8s/tomyum.yaml
 ```
 
-See `memories/architecture/decisions/0003-cross-node-coordination.md` for why the
-server scales horizontally and what still needs a Redis backplane.
+How the nodes share players, chat, spectating and multiplayer: [`docs/scaling.md`](../../docs/scaling.md).
+Without Kubernetes, `deploy/cluster` runs the same on plain VMs.

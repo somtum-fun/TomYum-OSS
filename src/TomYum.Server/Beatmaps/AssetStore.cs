@@ -166,6 +166,7 @@ public sealed partial class AssetStore
             if (File.Exists(file))
             {
                 File.Delete(file);
+                TomYum.Server.Cluster.AssetSync.Current?.Removed(Path.GetRelativePath(_root, file).Replace('\\', '/'));
                 removed = true;
             }
         }
@@ -195,7 +196,11 @@ public sealed partial class AssetStore
         foreach (var (from, to) in new[] { (path, target), (RetinaPath(path), RetinaPath(target)) })
         {
             if (File.Exists(FullPath(from)))
+            {
                 File.Move(FullPath(from), FullPath(to));
+                TomYum.Server.Cluster.AssetSync.Current?.Removed(from);
+                TomYum.Server.Cluster.AssetSync.Current?.Changed(to);
+            }
         }
         return null;
     }
@@ -279,6 +284,9 @@ public sealed partial class AssetStore
         return encoded?.ToArray();
     }
 
+    /// <summary>Where <paramref name="relative"/> (a path under the store, e.g. <c>profile-badges/x.png</c>) is on disk.</summary>
+    public string FullPathOf(string relative) => FullPath(relative);
+
     private string FullPath(string relative)
     {
         var full = Path.GetFullPath(Path.Combine(_root, relative));
@@ -303,6 +311,7 @@ public sealed partial class AssetStore
         var temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
         await File.WriteAllBytesAsync(temp, data, cancellationToken).ConfigureAwait(false);
         File.Move(temp, full, overwrite: true);
+        TomYum.Server.Cluster.AssetSync.Current?.Changed(path);
     }
 
     // One part of a path: starts with a letter or digit, then letters, digits, . _ - @ (no "..").

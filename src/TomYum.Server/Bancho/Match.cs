@@ -54,6 +54,9 @@ public sealed class Match
     /// <summary>Where the room's history is written (osu-web's match pages); none in tests.</summary>
     public MatchHistory? History { get; set; }
 
+    /// <summary>The cluster's shared room list (docs/scaling.md), if any.</summary>
+    public MatchCluster? Cluster { get; set; }
+
     /// <summary>Lock object for atomic read-then-modify operations.</summary>
     public object SyncRoot { get; } = new();
 

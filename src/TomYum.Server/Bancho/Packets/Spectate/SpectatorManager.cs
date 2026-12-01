@@ -17,32 +17,61 @@ namespace TomYum.Server.Bancho.Packets.Spectate;
 internal static class SpectatorManager
 {
     /// <summary>The client-facing name of every host's ephemeral spectator channel.</summary>
-    private const string SpectatorChannelName = "#spectator";
+    internal const string SpectatorChannelName = "#spectator";
 
     // The #spectator join/kick packets are constant (a fixed channel name), so frame them once.
     // Enqueue copies the bytes, so sharing these read-only arrays across sessions is safe.
-    private static readonly byte[] SpectatorChannelJoin =
+    internal static readonly byte[] SpectatorChannelJoin =
         new BanchoPacketWriter(32).WriteStringPacket(ServerPacketId.ChannelJoinSuccess, SpectatorChannelName).ToArray();
 
-    private static readonly byte[] SpectatorChannelKick =
+    internal static readonly byte[] SpectatorChannelKick =
         new BanchoPacketWriter(32).WriteStringPacket(ServerPacketId.ChannelKick, SpectatorChannelName).ToArray();
 
     // The six server packets are all a single i32 (the subject user id) or a raw relay.
-    private static byte[] SpectatorJoined(int uid) =>
+    internal static byte[] SpectatorJoined(int uid) =>
         new BanchoPacketWriter(16).WriteInt32Packet(ServerPacketId.SpectatorJoined, uid).ToArray();
 
-    private static byte[] SpectatorLeft(int uid) =>
+    internal static byte[] SpectatorLeft(int uid) =>
         new BanchoPacketWriter(16).WriteInt32Packet(ServerPacketId.SpectatorLeft, uid).ToArray();
 
-    private static byte[] FellowSpectatorJoined(int uid) =>
+    internal static byte[] FellowSpectatorJoined(int uid) =>
         new BanchoPacketWriter(16).WriteInt32Packet(ServerPacketId.FellowSpectatorJoined, uid).ToArray();
 
-    private static byte[] FellowSpectatorLeft(int uid) =>
+    internal static byte[] FellowSpectatorLeft(int uid) =>
         new BanchoPacketWriter(16).WriteInt32Packet(ServerPacketId.FellowSpectatorLeft, uid).ToArray();
 
     /// <summary>Encodes SPECTATOR_CANT_SPECTATE (22) naming <paramref name="uid"/>.</summary>
     public static byte[] SpectatorCantSpectate(int uid) =>
         new BanchoPacketWriter(16).WriteInt32Packet(ServerPacketId.SpectatorCantSpectate, uid).ToArray();
+
+    /// <summary>
+    /// Queues <paramref name="bytes"/> for every spectator of <paramref name="host"/> (except <paramref name="exceptUserId"/>):
+    /// their watching sessions here, and those on the cluster's other nodes (docs/scaling.md) in one message.
+    /// BanchoBot (a plugin watching) gets nothing.
+    /// </summary>
+    /// <returns>How many sessions on this node got it.</returns>
+    public static int SendToSpectators(OnlinePlayer host, byte[] bytes, PlayerRegistry registry, int exceptUserId = 0)
+    {
+        List<int>? elsewhere = null;
+        var sent = 0;
+        foreach (var spectatorId in host.Spectators)
+        {
+            if (spectatorId == exceptUserId || spectatorId == BanchoBot.UserId)
+                continue;
+            var here = false;
+            foreach (var session in registry.SpectatingSessions(spectatorId, host.UserId))
+            {
+                session.Enqueue(bytes);
+                here = true;
+                sent++;
+            }
+            if (!here && registry.GetByUserId(spectatorId) is null)
+                (elsewhere ??= []).Add(spectatorId);
+        }
+        if (elsewhere is not null)
+            registry.EnqueueToUsersElsewhere(elsewhere, bytes);
+        return sent;
+    }
 
     /// <summary>
     /// Attaches <paramref name="spectator"/> to <paramref name="host"/>: notifies the pre-existing
@@ -54,13 +83,9 @@ internal static class SpectatorManager
     {
         var isFirstSpectator = host.SpectatorCount == 0;
 
-        var fellowJoined = FellowSpectatorJoined(spectator.UserId);
-        foreach (var existingId in host.Spectators) // existing spectators, before this one is added
-        {
-            foreach (var session in registry.SpectatingSessions(existingId, host.UserId))
-                session.Enqueue(fellowJoined);                            // they learn about the newcomer
+        SendToSpectators(host, FellowSpectatorJoined(spectator.UserId), registry); // existing spectators learn about the newcomer
+        foreach (var existingId in host.Spectators) // before this one is added
             spectator.Enqueue(FellowSpectatorJoined(existingId));         // newcomer learns about them
-        }
 
         host.Enqueue(SpectatorJoined(spectator.UserId));                  // the host learns a spectator joined
 
@@ -87,10 +112,7 @@ internal static class SpectatorManager
         // Leave the ephemeral #spectator channel (client closes the tab on CHANNEL_KICK).
         LeaveSpectatorChannel(host, spectator);
 
-        var fellowLeft = FellowSpectatorLeft(spectator.UserId);
-        foreach (var remainingId in host.Spectators) // now excludes the leaver
-            foreach (var session in registry.SpectatingSessions(remainingId, host.UserId))
-                session.Enqueue(fellowLeft);
+        SendToSpectators(host, FellowSpectatorLeft(spectator.UserId), registry); // now excludes the leaver
 
         host.Enqueue(SpectatorLeft(spectator.UserId));
 
@@ -124,10 +146,7 @@ internal static class SpectatorManager
         }
 
         var isFirstSpectator = host.SpectatorCount == 0;
-        var fellowJoined = FellowSpectatorJoined(BanchoBot.UserId);
-        foreach (var existingId in host.Spectators)
-            foreach (var session in registry.SpectatingSessions(existingId, host.UserId))
-                session.Enqueue(fellowJoined);
+        SendToSpectators(host, FellowSpectatorJoined(BanchoBot.UserId), registry);
 
         host.Enqueue(SpectatorJoined(BanchoBot.UserId));
         host.AddSpectator(BanchoBot.UserId);
@@ -232,10 +251,7 @@ internal static class SpectatorManager
             return true;
         }
 
-        var fellowLeft = FellowSpectatorLeft(BanchoBot.UserId);
-        foreach (var remainingId in host.Spectators)
-            foreach (var session in registry.SpectatingSessions(remainingId, host.UserId))
-                session.Enqueue(fellowLeft);
+        SendToSpectators(host, FellowSpectatorLeft(BanchoBot.UserId), registry);
 
         host.Enqueue(SpectatorLeft(BanchoBot.UserId));
         if (host.SpectatorCount == 0)
@@ -247,7 +263,7 @@ internal static class SpectatorManager
     }
 
     /// <summary>Adds <paramref name="member"/> to the host's #spectator channel and opens the client tab.</summary>
-    private static void JoinSpectatorChannel(OnlinePlayer host, OnlinePlayer member)
+    internal static void JoinSpectatorChannel(OnlinePlayer host, OnlinePlayer member)
     {
         host.SpectatorChannel.Join(member);
         member.JoinChannel(SpectatorChannelName);
@@ -255,7 +271,7 @@ internal static class SpectatorManager
     }
 
     /// <summary>Removes <paramref name="member"/> from the host's #spectator channel and closes the client tab.</summary>
-    private static void LeaveSpectatorChannel(OnlinePlayer host, OnlinePlayer member)
+    internal static void LeaveSpectatorChannel(OnlinePlayer host, OnlinePlayer member)
     {
         host.SpectatorChannel.Leave(member.UserId);
         member.LeaveChannel(SpectatorChannelName);
@@ -270,12 +286,7 @@ internal static class SpectatorManager
     public static void Reannounce(OnlinePlayer host, OnlinePlayer spectator, PlayerRegistry registry)
     {
         host.Enqueue(SpectatorJoined(spectator.UserId));
-
-        var fellowJoined = FellowSpectatorJoined(spectator.UserId);
-        foreach (var otherId in host.Spectators)
-            if (otherId != spectator.UserId)
-                foreach (var session in registry.SpectatingSessions(otherId, host.UserId))
-                    session.Enqueue(fellowJoined);
+        SendToSpectators(host, FellowSpectatorJoined(spectator.UserId), registry, exceptUserId: spectator.UserId);
     }
 
     /// <summary>
@@ -290,7 +301,7 @@ internal static class SpectatorManager
             if (host is not null)
                 Detach(host, leaver, registry);
             else
-                leaver.SpectatingUserId = null;
+                SpectatorCluster.StopWatchingElsewhere(leaver, hostId, registry); // the host is on another node, or gone
         }
 
         foreach (var spectatorId in leaver.Spectators) // snapshot; Detach mutates the set
@@ -299,7 +310,12 @@ internal static class SpectatorManager
             foreach (var spectator in sessions)
                 Detach(leaver, spectator, registry);
             if (sessions.Count == 0)
+            {
                 leaver.RemoveSpectator(spectatorId);
+                // A spectator on another node: its node closes its #spectator tab.
+                if (spectatorId != BanchoBot.UserId && registry.GetByUserId(spectatorId) is null)
+                    SpectatorCluster.TellHostLeft(registry, spectatorId, leaver.UserId);
+            }
         }
     }
 }

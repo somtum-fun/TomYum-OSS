@@ -18,23 +18,32 @@ internal sealed class HostMessenger : IHostMessenger
             return false;
 
         var writer = new BanchoPacketWriter(64 + text.Length * 3);
-        ChatEncoder.WriteMessage(writer, new BanchoMessage(BanchoBot.Name, text, player.Presence.Username, BanchoBot.UserId));
-        player.Enqueue(writer.ToArray());
+        ChatEncoder.WriteMessage(writer, new BanchoMessage(BanchoBot.Name, text, player.Username, BanchoBot.UserId));
+        _players.EnqueueToUser((int)userId, writer.ToArray());
         return true;
     }
 
     public bool SendNotification(long userId, string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        if (Find(userId) is not { } player)
+        if (Find(userId) is null)
             return false;
 
         var writer = new BanchoPacketWriter(16 + text.Length * 3);
         writer.WriteStringPacket(ServerPacketId.Notification, text);
-        player.Enqueue(writer.ToArray());
+        _players.EnqueueToUser((int)userId, writer.ToArray());
         return true;
     }
 
-    private OnlinePlayer? Find(long userId) =>
-        userId is > 0 and <= int.MaxValue && userId != BanchoBot.UserId ? _players.GetByUserId((int)userId) : null;
+    // The player online here, or on another of the cluster's nodes (docs/scaling.md): their name, or null when offline.
+    private (string Username, bool Here)? Find(long userId)
+    {
+        if (userId is <= 0 or > int.MaxValue || userId == BanchoBot.UserId)
+            return null;
+        if (_players.GetByUserId((int)userId) is { } here)
+            return (here.Presence.Username, true);
+        if (_players.Bus is not { Enabled: true })
+            return null;
+        return _players.FindAsync((int)userId).GetAwaiter().GetResult() is { Irc: false } elsewhere ? (elsewhere.Presence.Username, false) : null;
+    }
 }

@@ -1,0 +1,76 @@
+# A throwaway TomYum cluster for testing scaling (docs/scaling.md): MySQL with the test schema, Redis,
+# NODES TomYum nodes and a round-robin load balancer that sends each request to any node (no stickiness,
+# so forwarding is exercised), and bancho_load.py playing stable clients against it.
+#
+#   docker compose -p tomyum-cluster-test up -d --build
+#   python3 bancho_load.py --players 40 --seconds 60
+#   docker compose -p tomyum-cluster-test down -v
+#
+# Not for production: test passwords, no website.
+name: tomyum-cluster-test
+
+x-node: &node
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+    args:
+      PROJECT: src/TomYum.Server/TomYum.Server.csproj
+  image: tomyum-server:cluster-test
+  restart: on-failure
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+  environment: &node-env
+    ASPNETCORE_ENVIRONMENT: Production
+    ASPNETCORE_URLS: http://+:8080
+    Logging__LogLevel__Microsoft.AspNetCore: Warning
+    Logging__LogLevel__TomYum.Server.Cluster: Debug   # "answered by" for every forwarded request
+    TOMYUM_SERVER__DOMAIN: cluster.test
+    TOMYUM_DATABASE__ENABLED: "true"
+    TOMYUM_DATABASE__HOST: db
+    TOMYUM_DATABASE__PORT: "3306"
+    TOMYUM_DATABASE__NAME: tomyum
+    TOMYUM_DATABASE__OSUWEBNAME: osu
+    TOMYUM_DATABASE__USER: root
+    TOMYUM_DATABASE__PASSWORD: test
+    TOMYUM_REDIS__CONFIGURATION: redis:6379
+    TOMYUM_CLUSTER__ENABLED: "true"
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: test
+    volumes:
+      - ./init:/docker-entrypoint-initdb.d:ro
+      - ../../tests/TomYum.Server.Tests/OsuWeb/osu-web-schema.sql:/schema/osu-web-schema.sql:ro
+    healthcheck:
+      # Ready once the init script is through (the image's ping answers during init already).
+      test: ["CMD", "mysql", "-uroot", "-ptest", "-e", "SELECT 1 FROM osu.phpbb_users WHERE user_id = 3"]
+      interval: 3s
+      retries: 60
+
+  redis:
+    image: redis:7-alpine
+
+  node-1:
+    <<: *node
+    environment:
+      <<: *node-env
+      TOMYUM_CLUSTER__NODEID: node-1
+      TOMYUM_CLUSTER__INTERNALURL: http://node-1:8080
+
+  node-2:
+    <<: *node
+    environment:
+      <<: *node-env
+      TOMYUM_CLUSTER__NODEID: node-2
+      TOMYUM_CLUSTER__INTERNALURL: http://node-2:8080
+
+  lb:
+    image: caddy:2
+    depends_on: [node-1, node-2]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:${LB_PORT:-18080}:80"

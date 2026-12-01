@@ -1,3 +1,4 @@
+using TomYum.Server.Cluster;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TomYum.Caching;
@@ -62,12 +63,46 @@ builder.Configuration.AddEnvironmentVariables(prefix: "TOMYUM_");
 if (!builder.Environment.IsDevelopment())
     builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 
+// --- Cluster (docs/scaling.md): several nodes behind one load balancer; off by default (one node, always the leader).
+var clusterOptions = new TomYum.Server.Cluster.ClusterOptions();
+builder.Configuration.GetSection(TomYum.Server.Cluster.ClusterOptions.SectionName).Bind(clusterOptions);
+builder.Services.AddSingleton(clusterOptions);
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(sp => new TomYum.Server.Cluster.ClusterLeadership(clusterOptions, sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<TomYum.Server.Cluster.ClusterLeadership>>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>());
+builder.Services.AddSingleton(sp => new TomYum.Server.Cluster.ClusterNodes(clusterOptions, sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>(),
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<TomYum.Server.Cluster.ClusterNodes>>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>(), sp));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TomYum.Server.Cluster.ClusterNodes>());
+builder.Services.AddSingleton(sp => new TomYum.Server.Cluster.ClusterBus(sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>(),
+    sp.GetRequiredService<ILogger<TomYum.Server.Cluster.ClusterBus>>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TomYum.Server.Cluster.ClusterBus>());
+builder.Services.AddSingleton(sp => new TomYum.Server.Cluster.OnlineDirectory(sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>(),
+    sp.GetRequiredService<ILogger<TomYum.Server.Cluster.OnlineDirectory>>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+builder.Services.AddHostedService<TomYum.Server.Cluster.BanchoClusterLink>();
+// Long polls pass through (60 s to answer), but a node that's gone must fail fast: 2 s to connect.
+builder.Services.AddHttpClient<TomYum.Server.Cluster.ClusterForwarder>(http => http.Timeout = TimeSpan.FromSeconds(60))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(2), PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
+builder.Services.AddSingleton(sp => new TomYum.Server.Cluster.PlayerAffinity(sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>(),
+    sp.GetRequiredService<TomYum.Server.Cluster.ClusterNodes>(), sp.GetRequiredService<TomYum.Server.Cluster.OnlineDirectory>(),
+    sp.GetRequiredService<TimeProvider>()));
+
 // --- Bancho (osu!stable) online state + auth ---
-// In-memory single-node services for this vertical slice. Persistence (MySQL) and
-// cross-node online state (Redis, ADR-0003) replace the in-memory pieces in later slices.
-builder.Services.AddSingleton<PlayerRegistry>();
-builder.Services.AddSingleton<ChannelRegistry>();
-builder.Services.AddSingleton(sp => new MatchRegistry { History = sp.GetService<MatchHistory>() });
+builder.Services.AddSingleton(sp => new PlayerRegistry
+{
+    Bus = sp.GetRequiredService<TomYum.Server.Cluster.ClusterBus>(),
+    Directory = sp.GetRequiredService<TomYum.Server.Cluster.OnlineDirectory>(),
+    Nodes = sp.GetRequiredService<TomYum.Server.Cluster.ClusterNodes>(),
+});
+builder.Services.AddSingleton(sp => new ChannelRegistry { Bus = sp.GetRequiredService<TomYum.Server.Cluster.ClusterBus>() });
+// The other nodes' channel members, for the channel list's counts and IRC's NAMES (docs/scaling.md).
+builder.Services.AddSingleton<IHostedService>(sp => new TomYum.Server.Cluster.ChannelRoster(sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>(),
+    sp.GetRequiredService<TomYum.Server.Cluster.ClusterNodes>(), sp.GetRequiredService<ChannelRegistry>(), sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<TomYum.Server.Cluster.ChannelRoster>>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+builder.Services.AddSingleton(sp => new MatchCluster(sp.GetRequiredService<TomYum.Server.Cluster.ClusterBus>(),
+    sp.GetRequiredService<TomYum.Server.Cluster.ClusterNodes>(), sp.GetRequiredService<ILogger<MatchCluster>>(),
+    sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+builder.Services.AddSingleton(sp => new MatchRegistry { History = sp.GetService<MatchHistory>(), Cluster = sp.GetRequiredService<MatchCluster>() });
 builder.Services.AddSingleton<TomYum.Server.Admin.MatchModeration>();
 builder.Services.AddSingleton<TomYumVersion>();
 builder.Services.AddSingleton<ModerationCommands>();
@@ -154,17 +189,17 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddScoped<IOsuWebSync>(sp => sp.GetRequiredService<OsuWebSync>());
     builder.Services.AddScoped<TomYum.Server.Achievements.PackMedalAwarder>();
     // Profile rank graphs: a daily snapshot of everyone's rank.
-    builder.Services.AddHostedService<OsuWebRankHistoryJob>();
+    builder.Services.AddLeaderHostedService<OsuWebRankHistoryJob>();
     // Featured artist tags (and descriptions/nominators) for sets imported before imports brought them.
-    builder.Services.AddHostedService<BeatmapsetExtrasBackfill>();
+    builder.Services.AddLeaderHostedService<BeatmapsetExtrasBackfill>();
     // Lazer presence (TomYum's spectator build publishes it to Redis) and the website's online graph.
     builder.Services.AddSingleton(sp => new LazerPresence(
         sp.GetRequiredService<ILogger<LazerPresence>>(), sp.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>()));
-    builder.Services.AddHostedService<BanchoStatsJob>();
+    builder.Services.AddLeaderHostedService<BanchoStatsJob>();
     // Ranked Play: how often each pool map was played (ppy's spectator reads it but never counts it).
-    builder.Services.AddHostedService<MatchmakingSelectionCounts>();
+    builder.Services.AddLeaderHostedService<MatchmakingSelectionCounts>();
     // The website's first places (profile "First Place Scores"), which nothing else keeps.
-    builder.Services.AddHostedService<OsuWebLeadersJob>();
+    builder.Services.AddLeaderHostedService<OsuWebLeadersJob>();
     // Score cards (Discord) show the star rating with the play's mods.
     builder.Services.AddSingleton<IStarRatings, ModStarRatings>();
     // Lazer's daily challenge: osu-web opens the rooms; TomYum keeps its queue filled.
@@ -172,7 +207,7 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Configuration.GetSection(DailyChallengeOptions.SectionName).Bind(dailyChallengeOptions);
     builder.Services.AddSingleton(dailyChallengeOptions);
     if (dailyChallengeOptions.Enabled)
-        builder.Services.AddHostedService<DailyChallengeQueueJob>();
+        builder.Services.AddLeaderHostedService<DailyChallengeQueueJob>();
 
     // ppy's score processor next to osu-web (lazer support, docs/lazer.md): it owns pp on the website.
     var mirrorOptions = new OsuWebMirrorOptions();
@@ -181,11 +216,11 @@ if (databaseOptions.UseOsuWebAccounts)
     if (mirrorOptions.ScoreProcessor)
     {
         builder.Services.AddSingleton(sp => new OsuWebScoreProcessing(sp.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>()));
-        builder.Services.AddHostedService<OsuWebPerformanceWatcher>();
+        builder.Services.AddLeaderHostedService<OsuWebPerformanceWatcher>();
     }
     builder.Services.AddScoped<OsuWebPerformanceSync>();
     // Stable scores already on the website: into lazer's scoring, once (docs/lazer.md).
-    builder.Services.AddHostedService<OsuWebScoreConversionBackfill>();
+    builder.Services.AddLeaderHostedService<OsuWebScoreConversionBackfill>();
 
     // Admin API for osu-web's staff panels (signed with the same shared secret as InterOp).
     builder.Services.TryAddSingleton(TimeProvider.System);
@@ -205,19 +240,19 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddSingleton<OsuWebChatBridge>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OsuWebChatBridge>());
     // Recent activity "achieved rank #N" entries and #1s in #announce, for stable and lazer plays.
-    builder.Services.AddHostedService<ScoreRankEvents>();
+    builder.Services.AddLeaderHostedService<ScoreRankEvents>();
     // The pp cap (basic anti-cheat, the admin panel's Anti-cheat settings): over the cap and not whitelisted is restricted.
     builder.Services.AddHostedService<PpCapWatch>();
     // Custom sets nobody updated for four weeks go to the graveyard, as on osu!.
-    builder.Services.AddHostedService<CustomGraveyardJob>();
+    builder.Services.AddLeaderHostedService<CustomGraveyardJob>();
     // Lazer's Relax plays on TomYum's relax leaderboards (ppy's processor doesn't rank them).
-    builder.Services.AddHostedService<LazerRelaxImport>();
-    builder.Services.AddHostedService<TagSync>();
+    builder.Services.AddLeaderHostedService<LazerRelaxImport>();
+    builder.Services.AddLeaderHostedService<TagSync>();
     builder.Services.AddHostedService<WebsiteLastVisit>();
     // The rankings' inactivity rule as set in the website's admin panel (days, and grey out or remove).
     builder.Services.AddHostedService<TomYum.Server.OsuWeb.RankingInactivitySettings>();
-    builder.Services.AddHostedService<TomYum.Server.Admin.ModeRankHistoryJob>();
-    builder.Services.AddHostedService<TomYum.Server.Admin.PpHistoryJob>();
+    builder.Services.AddLeaderHostedService<TomYum.Server.Admin.ModeRankHistoryJob>();
+    builder.Services.AddLeaderHostedService<TomYum.Server.Admin.PpHistoryJob>();
     builder.Services.AddScoped<ScoreModeration>();
     // The website's global ranks, recomputed every few seconds when something changed instead of per score.
     builder.Services.AddSingleton<TomYum.Server.OsuWeb.GlobalRankRefresh>();
@@ -228,7 +263,7 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddSingleton<LazerTokens>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<BeatmapImportRunner>());
     // Maps ranked since the last sync, stored whole (Beatmaps:SyncHours, 0 off): lookups need neither osu! nor the mirror.
-    builder.Services.AddHostedService<TomYum.Server.Admin.BeatmapMetadataSync>();
+    builder.Services.AddLeaderHostedService<TomYum.Server.Admin.BeatmapMetadataSync>();
 }
 else
 {
@@ -239,10 +274,12 @@ builder.Services.AddScoped<BanchoLoginHandler>();
 builder.Services.AddScoped<RegistrationService>();
 builder.Services.AddTomYumCaching(builder.Configuration);
 // One TomYum on its own keeps its state in memory; several, or the website next to it, share it through Redis.
-if (!TomYum.Caching.CachingServiceCollectionExtensions.IsRedisConfigured(builder.Configuration) && databaseOptions.UseOsuWebAccounts)
+// One TomYum on its own keeps its state in memory; several, or the website next to it, share it through Redis.
+if (!TomYum.Caching.CachingServiceCollectionExtensions.IsRedisConfigured(builder.Configuration) && (clusterOptions.Enabled || databaseOptions.UseOsuWebAccounts))
 {
-    throw new InvalidOperationException(
-        "The website's accounts (Database:OsuWebName) need the website's Redis: set Redis:Configuration (TOMYUM_REDIS__CONFIGURATION, e.g. redis:6379).");
+    throw new InvalidOperationException(clusterOptions.Enabled
+        ? "Cluster:Enabled needs Redis: set Redis:Configuration (TOMYUM_REDIS__CONFIGURATION, e.g. redis:6379)."
+        : "The website's accounts (Database:OsuWebName) need the website's Redis: set Redis:Configuration (TOMYUM_REDIS__CONFIGURATION, e.g. redis:6379).");
 }
 
 // --- Beatmap status (osu! v1 API) ---
@@ -282,9 +319,9 @@ builder.Services.AddSingleton<CustomBeatmapStore>();
 // Custom sets stored before their previews were cut from their songs get one.
 builder.Services.AddHostedService<CustomPreviewBackfill>();
 // Uploaded maps get the BPM osu! gives (the one they are at the longest), not their first timing point's.
-builder.Services.AddHostedService<CustomBpmBackfill>();
+builder.Services.AddLeaderHostedService<CustomBpmBackfill>();
 // osu! maps' taiko/catch/mania star ratings on the website (its pages show a convert's from them).
-builder.Services.AddHostedService<ConvertStarRatingsJob>();
+builder.Services.AddLeaderHostedService<ConvertStarRatingsJob>();
 builder.Services.AddSingleton<CustomBeatmapCatalog>();
 builder.Services.AddScoped<CustomBeatmapImporter>();
 // osu! API v2 (descriptions, nominators) when an OAuth application is configured.
@@ -337,6 +374,11 @@ builder.Services.AddSingleton<AudioPreviews>();
 builder.Services.Configure<PackArchiveOptions>(builder.Configuration.GetSection(PackArchiveOptions.Section));
 builder.Services.AddSingleton<PackArchives>();
 builder.Services.AddSingleton<AssetStore>();
+// Staff-uploaded images (badges, banners, medal icons) on every node of a cluster (docs/scaling.md).
+builder.Services.AddSingleton(sp => new TomYum.Server.Cluster.AssetSync(sp.GetRequiredService<TomYum.Server.SharedFiles>(),
+    sp.GetRequiredService<AssetStore>(), sp.GetRequiredService<TomYum.Server.Cluster.ClusterLeadership>(), sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<TomYum.Server.Cluster.AssetSync>>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<TomYum.Server.Cluster.AssetSync>());
 builder.Services.AddSingleton<MenuBanners>();
 
 // --- Static assets (medal icons) ---
@@ -454,7 +496,7 @@ if (lastFmOptions.IsConfigured && databaseOptions.UseOsuWebAccounts)
         http.Timeout = TimeSpan.FromSeconds(15);
         http.DefaultRequestHeaders.UserAgent.ParseAdd("TomYum/0.1 (osu! private server)");
     });
-    builder.Services.AddHostedService<TomYum.Server.LastFm.LastFmScrobbler>();
+    builder.Services.AddLeaderHostedService<TomYum.Server.LastFm.LastFmScrobbler>();
 }
 
 // Where players log in to the game from (staff see it on Discord's /user).
@@ -506,7 +548,7 @@ if (storageOptions.Enabled && storageOptions.Providers.Count > 0)
 builder.Services.AddSingleton(sp => new TomYum.Server.SharedFiles(sp.GetRequiredService<ILogger<TomYum.Server.SharedFiles>>(),
     sp.GetRequiredService<TimeProvider>(), sp.GetService<TomYum.Storage.IStorageRouter>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TomYum.Server.SharedFiles>());
-builder.Services.AddHostedService(sp => new TomYum.Server.SharedFilesBackfill(sp.GetRequiredService<TomYum.Server.SharedFiles>(),
+builder.Services.AddLeaderHostedService(sp => new TomYum.Server.SharedFilesBackfill(sp.GetRequiredService<TomYum.Server.SharedFiles>(),
     sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<TomYum.Server.SharedFilesBackfill>>(),
     sp.GetService<TomYum.Storage.IStorageRouter>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
 

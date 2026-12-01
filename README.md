@@ -93,8 +93,8 @@ server and in the game. Staff can rank a ruleset by **ranked score** instead, pe
 * Nightly database backups
 * A changelog made from the repositories' history on every deploy
 * Email (sign-up verification)
-
-**Not in TomYum-OSS yet** (see the [roadmap](docs/ROADMAP.md)): several TomYum instances behind one address.
+* Several TomYum nodes behind one address (cluster mode through Redis; on VMs with `deploy/cluster`, or on
+  Kubernetes/k3s with `deploy/k8s`): see [docs/scaling.md](docs/scaling.md) and [docs/scale-up.md](docs/scale-up.md)
 
 ## Building
 
@@ -172,6 +172,7 @@ and Cloudflare, configuration, updating and backups.
 [local testing](https://docs.somtum.fun/guide/local-testing) · [roadmap](https://docs.somtum.fun/reference/roadmap)
 
 In this repository: [beatmaps and mirrors](docs/beatmaps.md) · [custom rulesets (Pla-ra)](docs/plara.md) ·
+[several nodes](docs/scaling.md) · [how to scale up](docs/scale-up.md) ·
 [third-party packages](docs/third-party-packages.md) · [changelog](CHANGELOG.md).
 
 Configuration samples are under `config/`, and deployment scaffolding (Docker, k8s, k3s, Caddy)

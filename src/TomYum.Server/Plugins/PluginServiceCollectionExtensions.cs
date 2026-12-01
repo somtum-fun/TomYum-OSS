@@ -1,3 +1,4 @@
+using TomYum.Server.Cluster;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -46,7 +47,7 @@ public static class PluginServiceCollectionExtensions
 
         services.AddHostedService<PluginHostService>();
         // The plugin API's feed events (docs/plugins.md): the website's tables, and chat.
-        services.AddHostedService<WebsiteFeed>();
+        services.AddLeaderHostedService<WebsiteFeed>();
         services.AddHostedService(sp => new PluginChatFeed(
             sp.GetRequiredService<EventBus>(), sp.GetService<Bancho.ChatLog>()));
 

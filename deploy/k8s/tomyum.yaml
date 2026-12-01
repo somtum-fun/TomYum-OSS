@@ -1,10 +1,11 @@
-# TomYum on Kubernetes — starter manifests (scaffold/placeholder).
+# TomYum on Kubernetes (k8s or k3s): N TomYum nodes in cluster mode (docs/scaling.md).
 #
-# This is a minimal, readable starting point — NOT production-ready. It models the
-# scaling story from ADR-0003: the web host is a stateless, horizontally-scaled
-# Deployment; coordination (presence/chat/multiplayer fan-out) happens through Redis,
-# not pod-to-pod. MySQL and Redis are shown as in-cluster placeholders; in production
-# use a managed MySQL and a Redis you actually operate (or a managed equivalent).
+# A starting point, not a full stack: TomYum only. Each pod is one cluster node: a StatefulSet gives every pod a
+# stable name (tomyum-server-0, -1, ...) that is its Cluster:NodeId, and the headless Service gives it an address the
+# other pods reach it on (Cluster:InternalUrl). A player's session lives on one pod; a request that lands on another
+# is forwarded there, so any load balancer in front works (routing polls by the osu-token's node prefix saves the hop:
+# docs/scaling.md). Coordination goes through Redis, which cluster mode requires. MySQL and Redis are yours to provide
+# (managed, or your own deployments); keep them in the same region as the pods.
 #
 # Apply order: namespace → config/secret → redis → mysql → server → services.
 # A Helm chart should replace these literals with values; left as raw YAML for clarity.
@@ -48,15 +49,16 @@ stringData:
   TOMYUM_storage__Providers__r2__SecretKey: "CHANGE_ME"
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: tomyum-server
   namespace: tomyum
 spec:
-  # Keep at 1 for now: online players, channels, matches and spectators still live in each
-  # pod's memory (PlayerRegistry/ChannelRegistry/MatchRegistry), so two pods would split the
-  # player base. Scale out once online state moves to Redis (ADR-0003, ROADMAP scaling).
-  replicas: 1
+  serviceName: tomyum-nodes
+  # Any number of nodes: each pod is one, and they share players, chat, spectating and multiplayer through Redis.
+  replicas: 2
+  # Nodes start and stop in parallel; a node leaving costs its players one re-login.
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app: tomyum-server
@@ -65,16 +67,35 @@ spec:
       labels:
         app: tomyum-server
     spec:
+      terminationGracePeriodSeconds: 30
       containers:
         - name: server
           image: tomyum/server:dev # built from deploy/docker/Dockerfile, PROJECT=src/TomYum.Server
           ports:
             - containerPort: 8080
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: TOMYUM_Cluster__Enabled
+              value: "true"
+            # The pod's name is its node id; stable session tokens start with it.
+            - name: TOMYUM_Cluster__NodeId
+              value: "$(POD_NAME)"
+            - name: TOMYUM_Cluster__InternalUrl
+              value: "http://$(POD_NAME).tomyum-nodes.tomyum.svc.cluster.local:8080"
           envFrom:
             - configMapRef:
                 name: tomyum-config
             - secretRef:
                 name: tomyum-secrets
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 4Gi
           readinessProbe:
             httpGet:
               path: /health
@@ -88,6 +109,22 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 20
 ---
+# Each node's own address (tomyum-server-N.tomyum-nodes...), for forwarding between nodes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tomyum-nodes
+  namespace: tomyum
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: tomyum-server
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# What the load balancer / ingress points at: every ready node.
 apiVersion: v1
 kind: Service
 metadata:
@@ -99,7 +136,7 @@ spec:
   ports:
     - port: 80
       targetPort: 8080
-# TODO: add Deployments for services/ (Spectator, ScoreQueue, BeatmapSubmission,
-# ReplayStore), a StatefulSet/managed instance for MySQL, a Redis Deployment/managed
-# instance, and an Ingress (or Caddy) in front. The Spectator hub needs a Redis
-# SignalR backplane + session affinity once implemented (see ADR-0003).
+# Not here: the website (osu-web), the spectator server, the score processor and indexer, MySQL and Redis
+# (deploy/production has them as compose services; on Kubernetes give each its own Deployment or a managed
+# service). One TomYum node may also run on its own without cluster mode: replicas 1 and TOMYUM_Cluster__Enabled
+# "false".

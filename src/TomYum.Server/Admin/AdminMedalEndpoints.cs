@@ -31,9 +31,11 @@ public static class AdminMedalEndpoints
                 statuses = m.Statuses.Order(),
             })));
         // After a medal is approved, changed or removed: plays judge the new list from now on.
-        admin.MapPost("/medals/refresh", (CustomMedals medals) =>
+        admin.MapPost("/medals/refresh", (CustomMedals medals, TomYum.Server.Cluster.ClusterBus bus) =>
         {
             medals.Invalidate();
+            // Every node of the cluster reads them again too (docs/scaling.md).
+            bus.Send(new TomYum.Server.Cluster.ClusterMessage(CustomMedals.RefreshKind));
             return Results.Ok(new { ok = true });
         });
     }

@@ -18,7 +18,7 @@ public sealed class UserPresenceRequestAllHandler : IClientPacketHandler
     public ClientPacketId PacketId => ClientPacketId.UserPresenceRequestAll;
 
     /// <inheritdoc />
-    public Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
+    public async Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -28,6 +28,9 @@ public sealed class UserPresenceRequestAllHandler : IClientPacketHandler
                 LoginResponseBuilder.WritePresence(context.Response, player.Presence);
         }
 
-        return Task.CompletedTask;
+        // Players on the cluster's other nodes (docs/scaling.md); none when this node is alone.
+        foreach (var entry in await context.Registry.RemoteOnlineAsync(cancellationToken).ConfigureAwait(false))
+            if (!entry.Restricted)
+                LoginResponseBuilder.WritePresence(context.Response, entry.Presence);
     }
 }

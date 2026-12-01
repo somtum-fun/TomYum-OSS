@@ -1,5 +1,6 @@
 using TomYum.Bancho;
 using TomYum.Caching;
+using TomYum.Domain.Entities;
 using TomYum.Domain.Repositories;
 using TomYum.Domain.Services;
 using TomYum.Persistence.OsuWeb;
@@ -47,6 +48,12 @@ public sealed class UserModerationSync
         _notices = notices;
     }
 
+    /// <summary>
+    /// With the cluster on (docs/scaling.md): every node reloads the player (<see cref="ApplyFromClusterAsync"/>),
+    /// so its restricted list is right and, on the node their session is on, the session is updated.
+    /// </summary>
+    public const string RefreshKind = "bancho.user-refresh";
+
     /// <summary>Reloads user <paramref name="userId"/> and applies it; null when there's no such user.</summary>
     public async Task<UserRefreshResult?> RefreshAsync(int userId, CancellationToken cancellationToken = default)
     {
@@ -57,59 +64,8 @@ public sealed class UserModerationSync
         var restrictionChanged = _restricted.Contains(userId) != user.IsRestricted;
         _restricted.Set(userId, user.IsRestricted);
 
-        string? reconnect = null;
         var player = _players.GetByUserId(userId);
-        if (player is not null)
-        {
-            var now = _time.GetUtcNow();
-
-            // Restricted, or no longer: everyone else's user list now (the player's own client learns it
-            // when it logs in again, below; BanchoBot tells them why).
-            var restrictionFlipped = user.IsRestricted != player.IsRestricted;
-            if (user.IsRestricted && !player.IsRestricted)
-            {
-                player.IsRestricted = true;
-                var gone = new BanchoPacketWriter(16);
-                gone.WriteInt32Packet(ServerPacketId.UserLogout, userId);
-                _players.EnqueueToAll(gone.ToArray(), exceptUserId: userId);
-            }
-            else if (!user.IsRestricted && player.IsRestricted)
-            {
-                player.IsRestricted = false;
-                var back = new BanchoPacketWriter(128);
-                LoginResponseBuilder.WritePresence(back, player.Presence);
-                LoginResponseBuilder.WriteStats(back, player.Presence);
-                _players.EnqueueToAll(back.ToArray(), exceptUserId: userId);
-            }
-
-            var wasSilenced = player.IsSilenced(now);
-            player.SilenceEndUtc = user.SilenceEndUtc;
-            var secondsLeft = player.SilenceSecondsLeft(now);
-            if (wasSilenced || secondsLeft > 0)
-            {
-                var silence = new BanchoPacketWriter(16);
-                ModerationPackets.WriteSilenceEnd(silence, secondsLeft);
-                player.Enqueue(silence.ToArray());
-            }
-            if (!wasSilenced && secondsLeft > 0)
-            {
-                var others = new BanchoPacketWriter(16);
-                ModerationPackets.WriteUserSilenced(others, userId);
-                _players.EnqueueToAll(others.ToArray(), exceptUserId: userId);
-            }
-
-            // A restriction, a new name or new privileges only take effect on login: the client reconnects
-            // (after BanchoBot's message, below, so that arrives first).
-            if (restrictionFlipped)
-            {
-                reconnect = string.Empty;
-            }
-            else if (!string.Equals(player.Presence.Username, user.Username, StringComparison.Ordinal)
-                || player.Presence.Privileges != PrivilegeMapper.ToBancho(user.Privileges))
-            {
-                reconnect = "Your account was updated by staff; reconnecting.";
-            }
-        }
+        var reconnect = player is null ? null : ApplyToSession(player, user);
 
         if (restrictionChanged)
             await ReindexWebsiteScoresAsync(userId, cancellationToken).ConfigureAwait(false);
@@ -121,7 +77,82 @@ public sealed class UserModerationSync
         if (player is not null && reconnect is not null)
             player.RequestReconnect(reconnect);
 
-        return new UserRefreshResult(userId, user.IsRestricted, user.SilenceEndUtc, player is not null, reconnect is not null);
+        // The other nodes: after BanchoBot's message, so a session there gets that before its reconnect.
+        _players.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(RefreshKind, UserId: userId));
+        var online = player is not null
+                     || (_players.Directory is { Enabled: true } directory
+                         && await directory.WhereAsync(userId, cancellationToken).ConfigureAwait(false) is not null);
+
+        return new UserRefreshResult(userId, user.IsRestricted, user.SilenceEndUtc, online, reconnect is not null);
+    }
+
+    /// <summary>Another node changed user <paramref name="userId"/>: this node's restricted list, and their session if it's here.</summary>
+    public async Task ApplyFromClusterAsync(int userId, CancellationToken cancellationToken = default)
+    {
+        var user = await _users.GetByIdAsync(userId, cancellationToken).ConfigureAwait(false);
+        if (user is null)
+            return;
+        _restricted.Set(userId, user.IsRestricted);
+        if (_players.GetByUserId(userId) is { } player && ApplyToSession(player, user) is { } reconnect)
+            player.RequestReconnect(reconnect);
+    }
+
+    /// <summary>Applies <paramref name="user"/>'s state to their session; the reconnect notice it needs, if any.</summary>
+    private string? ApplyToSession(OnlinePlayer player, User user)
+    {
+        var userId = user.Id;
+        var now = _time.GetUtcNow();
+        string? reconnect = null;
+
+        // Restricted, or no longer: everyone else's user list now (the player's own client learns it
+        // when it logs in again, below; BanchoBot tells them why).
+        var restrictionFlipped = user.IsRestricted != player.IsRestricted;
+        if (user.IsRestricted && !player.IsRestricted)
+        {
+            player.IsRestricted = true;
+            _players.Publish(player);
+            var gone = new BanchoPacketWriter(16);
+            gone.WriteInt32Packet(ServerPacketId.UserLogout, userId);
+            _players.EnqueueToAll(gone.ToArray(), exceptUserId: userId);
+        }
+        else if (!user.IsRestricted && player.IsRestricted)
+        {
+            player.IsRestricted = false;
+            _players.Publish(player);
+            var back = new BanchoPacketWriter(128);
+            LoginResponseBuilder.WritePresence(back, player.Presence);
+            LoginResponseBuilder.WriteStats(back, player.Presence);
+            _players.EnqueueToAll(back.ToArray(), exceptUserId: userId);
+        }
+
+        var wasSilenced = player.IsSilenced(now);
+        player.SilenceEndUtc = user.SilenceEndUtc;
+        var secondsLeft = player.SilenceSecondsLeft(now);
+        if (wasSilenced || secondsLeft > 0)
+        {
+            var silence = new BanchoPacketWriter(16);
+            ModerationPackets.WriteSilenceEnd(silence, secondsLeft);
+            player.Enqueue(silence.ToArray());
+        }
+        if (!wasSilenced && secondsLeft > 0)
+        {
+            var others = new BanchoPacketWriter(16);
+            ModerationPackets.WriteUserSilenced(others, userId);
+            _players.EnqueueToAll(others.ToArray(), exceptUserId: userId);
+        }
+
+        // A restriction, a new name or new privileges only take effect on login: the client reconnects
+        // (after BanchoBot's message, so that arrives first).
+        if (restrictionFlipped)
+        {
+            reconnect = string.Empty;
+        }
+        else if (!string.Equals(player.Presence.Username, user.Username, StringComparison.Ordinal)
+            || player.Presence.Privileges != PrivilegeMapper.ToBancho(user.Privileges))
+        {
+            reconnect = "Your account was updated by staff; reconnecting.";
+        }
+        return reconnect;
     }
 
     /// <summary>The website's ranks and score search leave restricted players out; bring them up to date.</summary>

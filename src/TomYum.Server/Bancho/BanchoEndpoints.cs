@@ -61,6 +61,15 @@ public static class BanchoEndpoints
 
         var token = tokenValues.ToString();
         var player = registry.GetByToken(token);
+        if (player is null
+            && services.GetService<TomYum.Server.Cluster.ClusterForwarder>() is { } forwarder
+            && PlayerRegistry.NodeOfToken(token) is not null)
+        {
+            // Another node's session (docs/scaling.md): its answer, passed back as it is.
+            var forwardedBody = await ReadBodyAsync(context.Request, cancellationToken).ConfigureAwait(false);
+            if (await forwarder.ForwardAsync(context, token, forwardedBody, cancellationToken).ConfigureAwait(false) is { } answer)
+                return Results.Bytes(answer, OctetStream);
+        }
         if (player is null)
         {
             // Unknown token (e.g. the server restarted): tell the client to reconnect.
@@ -91,8 +100,24 @@ public static class BanchoEndpoints
         BanchoLoginHandler loginHandler,
         CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(context.Request.Body);
+        var clustered = context.RequestServices.GetService<TomYum.Server.Cluster.PlayerAffinity>() is { Enabled: true };
+        if (clustered)
+            context.Request.EnableBuffering();
+        using var reader = new StreamReader(context.Request.Body, leaveOpen: clustered);
         var body = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+
+        // With the cluster on (docs/scaling.md): logged in on the player's home node (their session's, if they have one),
+        // so what the server and its plugins keep about them is on one node.
+        if (clustered
+            && context.RequestServices.GetService<TomYum.Server.Cluster.PlayerAffinity>() is { } affinity
+            && context.RequestServices.GetService<TomYum.Server.Cluster.ClusterForwarder>() is { } forwarder
+            && body.Split('\n', 2)[0].Trim() is { Length: > 0 } loginName
+            && await affinity.HomeOfAsync(loginName, cancellationToken).ConfigureAwait(false) is { } home)
+        {
+            context.Request.Body.Position = 0;
+            if (await forwarder.ForwardToNodeAsync(context, home, cancellationToken).ConfigureAwait(false) is { } answered)
+                return answered;
+        }
 
         // Cloudflare's country, else the address's (GeoIP), else the account's own (the handler's fallback).
         var header = LoginIps.ProxyHeader(context, "CF-IPCountry");

@@ -1,0 +1,7 @@
+# Every request to any node, in turn: no stickiness, so a session's polls land on the wrong node half the time.
+:80 {
+	reverse_proxy node-1:8080 node-2:8080 {
+		lb_policy round_robin
+		header_up X-Real-IP {remote_host}
+	}
+}

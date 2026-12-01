@@ -122,6 +122,8 @@ public sealed class CustomMedals : IDisposable
     /// <summary>Reads the medals again on the next play (after one is approved or changed).</summary>
     public void Invalidate() => _readAt = DateTime.MinValue;
 
+    /// <summary>The medals changed (another of the cluster's nodes was told): read them again.</summary>
+    public const string RefreshKind = "medals.refresh";
 
     /// <summary>
     /// Judges a stable play and records the medals it earns. The map's facts the play doesn't carry

@@ -180,9 +180,21 @@ public sealed class OnlinePlayer
     /// <summary>This session's budget for packets that make work for other players (<see cref="PacketBudget"/>).</summary>
     public PacketBudget PacketBudget { get; } = new();
 
+    /// <summary>
+    /// Set on a stand-in for a player whose session is on another of the cluster's nodes (a room's node runs their room
+    /// packets for it, <see cref="MatchCluster"/>): what it's sent goes to the player there instead of a queue here.
+    /// </summary>
+    public Action<byte[]>? Relay { get; init; }
+
     /// <summary>Appends already-framed packet bytes to this player's outbound queue (up to <see cref="MaxQueuedBytes"/>).</summary>
     public void Enqueue(ReadOnlySpan<byte> framedPackets)
     {
+        if (Relay is { } relay)
+        {
+            if (framedPackets.Length > 0)
+                relay(framedPackets.ToArray());
+            return;
+        }
         lock (_queueLock)
         {
             if (_queueOverflowed || _queueReleased)

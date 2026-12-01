@@ -72,3 +72,5 @@ memories/
 
 # Python bytecode (deploy/pp-updater)
 __pycache__/
+
+# tomyum-cluster: the VM list (addresses, tokens

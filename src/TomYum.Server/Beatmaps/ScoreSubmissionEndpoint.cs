@@ -82,6 +82,11 @@ public static class ScoreSubmissionEndpoint
         if (context.Request.ContentType?.Contains(";+boundary=", StringComparison.OrdinalIgnoreCase) == true)
             context.Request.ContentType = context.Request.ContentType.Replace(";+boundary=", "; boundary=", StringComparison.OrdinalIgnoreCase);
 
+        // With the cluster on, the score may need passing on to the node the player's session is on (below):
+        // keep the body to send it again.
+        if (context.RequestServices.GetService<TomYum.Server.Cluster.ClusterLeadership>() is { Clustered: true })
+            context.Request.EnableBuffering();
+
         var form = context.Request.HasFormContentType
             ? await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false)
             : FormCollection.Empty;
@@ -171,6 +176,13 @@ public static class ScoreSubmissionEndpoint
             logger.LogWarning("Score submission rejected: user '{Username}' not found", usernameFromScore);
             return Rejected();
         }
+
+        // The player's session is on another of the cluster's nodes (docs/scaling.md): that node takes the score,
+        // with everything the session knows (its build, the play). Before the password check, so a wrong one counts once.
+        if (registry.GetByUserId(user.Id) is null
+            && context.RequestServices.GetService<TomYum.Server.Cluster.ClusterForwarder>() is { } forwarder
+            && await forwarder.ForwardToUserAsync(context, user.Id, cancellationToken).ConfigureAwait(false) is { } forwarded)
+            return forwarded;
 
         var passwordMd5 = plainInQuery ? context.Request.Query["pass"].ToString() : form["pass"].ToString();
         // Every score needs the password: nothing else ties it to the player (the encryption keys are public).

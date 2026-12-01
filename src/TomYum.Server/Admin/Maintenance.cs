@@ -87,6 +87,7 @@ public sealed class Maintenance : BackgroundService
         _lastCountdown = int.MaxValue;
         _keepOpenSent = false;
         await SaveAsync().ConfigureAwait(false);
+        _players.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(ChangedKind));
 
         var when = string.Create(CultureInfo.InvariantCulture, $"Maintenance starts in {Describe(delay)}: ");
         await AlertAsync(when + Notice, includeLazer: true, cancellationToken).ConfigureAwait(false);
@@ -99,17 +100,50 @@ public sealed class Maintenance : BackgroundService
         _state = MaintenanceState.Off;
         _lockApplied = false;
         await SaveAsync().ConfigureAwait(false);
+        _players.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(ChangedKind));
         _logger.LogWarning("Maintenance off (by user {UserId}).", byUserId);
     }
 
-    /// <summary>
-    /// An in-game alert to everyone online in stable (osu!'s yellow notification); with
-    /// <paramref name="includeLazer"/>, also a BanchoBot message to everyone online in lazer.
-    /// Returns how many players it reached.
-    /// </summary>
-    public async Task<int> AlertAsync(string text, bool includeLazer, CancellationToken cancellationToken = default)
+    /// <summary>Maintenance was turned on or off on another of the cluster's nodes (docs/scaling.md): reload it.</summary>
+    public const string ChangedKind = "maintenance.changed";
+
+    /// <summary>A staff alert for every node's stable players (Text: the alert).</summary>
+    public const string AlertKind = "maintenance.alert";
+
+    /// <summary>Takes the other nodes' changes and alerts (once, at startup). Each node counts down and disconnects its own players.</summary>
+    public void ListenToCluster()
     {
-        var writer = new BanchoPacketWriter(256);
+        if (_players.Bus is not { Enabled: true } bus)
+            return;
+        bus.Handle(ChangedKind, m => _ = ReloadAsync());
+        bus.Handle(AlertKind, m => NotifyHere(m.Text ?? string.Empty));
+    }
+
+    private async Task ReloadAsync()
+    {
+        _state = MaintenanceState.Off;
+        await LoadAsync().ConfigureAwait(false);
+        _lockApplied = false;
+        _lastCountdown = int.MaxValue;
+        _keepOpenSent = false;
+    }
+
+    // The website and lazer are told once, by the leader; with the cluster off this node always is.
+    private bool TellsTheWebsite
+    {
+        get
+        {
+            _leadership ??= _scopes.CreateScope().ServiceProvider.GetService<TomYum.Server.Cluster.ClusterLeadership>();
+            return _leadership is not { Clustered: true } leadership || leadership.IsLeader;
+        }
+    }
+
+    private TomYum.Server.Cluster.ClusterLeadership? _leadership;
+
+    // An in-game notification for this node's stable players.
+    private int NotifyHere(string text)
+    {
+        var writer = new BanchoPacketWriter(512);
         writer.WriteStringPacket(ServerPacketId.Notification, text);
         var bytes = writer.ToArray();
         var reached = 0;
@@ -120,6 +154,19 @@ public sealed class Maintenance : BackgroundService
             player.Enqueue(bytes);
             reached++;
         }
+        return reached;
+    }
+
+    /// <summary>
+    /// An in-game alert to everyone online in stable (osu!'s yellow notification); with
+    /// <paramref name="includeLazer"/>, also a BanchoBot message to everyone online in lazer.
+    /// Returns how many players it reached.
+    /// </summary>
+    public async Task<int> AlertAsync(string text, bool includeLazer, CancellationToken cancellationToken = default)
+    {
+        var reached = NotifyHere(text);
+        // The cluster's other nodes' stable players (docs/scaling.md; not counted here).
+        _players.Bus?.Send(new TomYum.Server.Cluster.ClusterMessage(AlertKind, Text: text));
 
         if (includeLazer && _bridge is not null)
         {
@@ -186,6 +233,7 @@ public sealed class Maintenance : BackgroundService
     /// <summary>A BanchoBot message in #osu, in-game and in website/lazer chat.</summary>
     private void SayInOsu(string text)
     {
+        // Every node counts down for its own players (docs/scaling.md), so not to the other nodes' #osu.
         if (_channels?.Get("#osu") is { } channel)
         {
             var writer = new BanchoPacketWriter(128);
@@ -194,7 +242,8 @@ public sealed class Maintenance : BackgroundService
             foreach (var member in channel.Members)
                 member.Enqueue(bytes);
         }
-        _bridge?.ForwardChannelMessage(BanchoBot.UserId, "#osu", text);
+        if (TellsTheWebsite)
+            _bridge?.ForwardChannelMessage(BanchoBot.UserId, "#osu", text);
     }
 
     /// <summary>
@@ -203,15 +252,9 @@ public sealed class Maintenance : BackgroundService
     /// </summary>
     private void TellEveryone(string text)
     {
-        var writer = new BanchoPacketWriter(512);
-        writer.WriteStringPacket(ServerPacketId.Notification, text);
-        var bytes = writer.ToArray();
-        foreach (var player in _players.All)
-        {
-            if (!player.IsIrc)
-                player.Enqueue(bytes);
-        }
-        _ = TellLazerAsync(text);
+        NotifyHere(text);
+        if (TellsTheWebsite)
+            _ = TellLazerAsync(text);
     }
 
     private async Task TellLazerAsync(string text)
