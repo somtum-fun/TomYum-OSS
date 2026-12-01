@@ -3,6 +3,16 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
+## Unreleased
+
+### Added
+- The website's map leaderboards and a player's bests can be limited to plays with given mods
+  (`OsuWebCommunity.GetBeatmapLeaderboardAsync` / `GetBestAsync`, `withMods`: up to 6 acronyms, all required), for
+  plugins such as a Discord bot.
+
+### Changed
+- The score sanity pp line (`Scores:Sanity`) is off unless switched on.
+
 ## 1.0.0 (2026-12-01)
 
 The first stable release: from here on TomYum follows Semantic Versioning.
