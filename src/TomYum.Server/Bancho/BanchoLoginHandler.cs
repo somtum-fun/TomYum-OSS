@@ -102,9 +102,14 @@ public sealed class BanchoLoginHandler
     /// bancho notification, once while a device waits (see <see cref="NoticeAgain"/>).
     /// </summary>
     /// <param name="domain">The server's public domain.</param>
-    public static string VerificationNotice(string domain) =>
+    /// <param name="verifyUrl">The verify page to name instead of the website's (an old build's, see <see cref="ClientVerificationOptions.LegacyVerifyUrl"/>).</param>
+    public static string VerificationNotice(string domain, string? verifyUrl = null) =>
         "New device on your account: it needs confirming before you can log in.\n"
-      + $"Sign in on https://osu.{domain}/p/verify, confirm this device for your account, then log in to the game again.";
+      + $"Sign in on {VerifyUrl(domain, verifyUrl)}, confirm this device for your account, then log in to the game again.";
+
+    /// <summary>The verify page a notice names: <paramref name="verifyUrl"/> when set, else the website's on <paramref name="domain"/>.</summary>
+    internal static string VerifyUrl(string domain, string? verifyUrl) =>
+        string.IsNullOrWhiteSpace(verifyUrl) ? $"https://osu.{domain}/p/verify" : verifyUrl.Trim();
 
     /// <summary>
     /// What an old client that can't verify devices is told when its device needs verifying
@@ -114,13 +119,17 @@ public sealed class BanchoLoginHandler
     /// <param name="domain">The server's public domain.</param>
     /// <param name="downloadsUrl">Where clients that can verify are.</param>
     /// <param name="hasDevice">Whether the device was recorded (the client sent its hardware hashes).</param>
-    public static string OldClientNotice(string domain, string downloadsUrl, bool hasDevice) =>
+    /// <param name="verifyUrl">The verify page to name instead of the website's (<see cref="ClientVerificationOptions.LegacyVerifyUrl"/>).</param>
+    public static string OldClientNotice(string domain, string downloadsUrl, bool hasDevice, string? verifyUrl = null) =>
         hasDevice
             ? "New device on your account, and this version of osu! can't confirm devices by itself.\n"
-              + $"Sign in on https://osu.{domain}/p/verify to confirm this device for your account, then log in again,\n"
+              + $"Sign in on {VerifyUrl(domain, verifyUrl)} to confirm this device for your account, then log in again,\n"
               + $"or get a client that can at {downloadsUrl}"
             : "New device on your account, and this version of osu! can't confirm devices.\n"
               + $"Please get a client that can at {downloadsUrl}, then log in again.";
+
+    /// <summary>An old build's verify page (<see cref="ClientVerificationOptions.LegacyVerifyUrl"/>); null for today's clients.</summary>
+    private string? LegacyVerifyUrlFor(ClientBuild build) => build.IsLegacy ? _verificationOptions.LegacyVerifyUrl : null;
 
     /// <summary>A device still waiting after this long gets the verification notice again (it's not repeated on every retry).</summary>
     public static readonly TimeSpan NoticeAgain = TimeSpan.FromMinutes(10);
@@ -390,7 +399,7 @@ public sealed class BanchoLoginHandler
                     await RecordLoginAsync(user.Id, "held", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
                 }
                 var held = noticeDue
-                    ? LoginResponseBuilder.BuildFailure(LoginFailureReason.VerificationRequired, VerificationNotice(Domain))
+                    ? LoginResponseBuilder.BuildFailure(LoginFailureReason.VerificationRequired, VerificationNotice(Domain, LegacyVerifyUrlFor(build)))
                     : LoginResponseBuilder.BuildFailure(LoginFailureReason.VerificationRequired);
                 return new LoginOutcome(held, null, Held: true);
             }
@@ -399,7 +408,7 @@ public sealed class BanchoLoginHandler
             {
                 _logger.LogInformation("Login refused: {Username} (id {UserId}) is on a device they haven't verified, with a build that can't verify it ({Version}).", user.Username, user.Id, request.OsuVersion);
                 await RecordLoginAsync(user.Id, "old_client", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
-                return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, OldClientNotice(Domain, DownloadsUrl, hasDevice: true)), null);
+                return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, OldClientNotice(Domain, DownloadsUrl, hasDevice: true, LegacyVerifyUrlFor(build))), null);
             }
 
             if (!verified)

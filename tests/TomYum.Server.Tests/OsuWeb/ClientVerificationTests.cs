@@ -151,6 +151,10 @@ public sealed class ClientVerificationTests : OsuWebDatabaseTest
         Assert.Contains("https://osu.example.test/p/verify", BanchoLoginHandler.VerificationNotice("example.test"));
         Assert.Contains("https://dl.example.test", BanchoLoginHandler.OldClientNotice("example.test", "https://dl.example.test", hasDevice: false));
         Assert.DoesNotContain("blueskychan", BanchoLoginHandler.VerificationNotice("example.test"));
+        // An old build can be sent to a page it can load (plain HTTP on XP); unset, it's the website's.
+        Assert.Contains("http://old.example.test/p/verify", BanchoLoginHandler.VerificationNotice("example.test", "http://old.example.test/p/verify"));
+        Assert.Contains("http://old.example.test/p/verify", BanchoLoginHandler.OldClientNotice("example.test", "https://dl.example.test", hasDevice: true, "http://old.example.test/p/verify"));
+        Assert.Contains("https://osu.example.test/p/verify", BanchoLoginHandler.VerificationNotice("example.test", " "));
     }
 
     private (BanchoLoginHandler, OsuWebUserRepository) NewLogin(OldClientPolicy policy, string? downloadsUrl = null)

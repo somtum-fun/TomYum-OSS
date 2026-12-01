@@ -25,6 +25,13 @@ public sealed class ClientVerificationOptions
     /// Default: the website's download page, <c>https://osu.&lt;domain&gt;/home/download</c>.
     /// </summary>
     public string? DownloadsUrl { get; set; }
+
+    /// <summary>
+    /// The verify page old (legacy) builds are sent to (<c>TOMYUM_CLIENTVERIFICATION__LEGACYVERIFYURL</c>), e.g. a
+    /// plain-HTTP classic site that Windows XP can load: <c>http://old.&lt;domain&gt;/p/verify</c>. Default: the
+    /// website's, <c>https://osu.&lt;domain&gt;/p/verify</c>, the same as today's clients.
+    /// </summary>
+    public string? LegacyVerifyUrl { get; set; }
 }
 
 /// <summary>What happens to an old client that can't verify a new device (<see cref="ClientVerificationOptions.OldClients"/>).</summary>
