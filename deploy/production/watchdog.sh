@@ -22,7 +22,9 @@ if [ "${1:-}" != "--status" ] && [ -f "$state/paused-until" ] && [ "$(date +%s)"
 fi
 
 domain=$(grep -E '^DOMAIN=' .env | cut -d= -f2-)
-admin=${WATCHDOG_DISCORD_USER:-1113690068113170484}
+# Who gets the DMs: WATCHDOG_DISCORD_USER, from the environment (the cron line) or .env. No default: unset, the checks
+# still run (--status shows them) but nothing is sent.
+admin=${WATCHDOG_DISCORD_USER:-$(grep -E '^WATCHDOG_DISCORD_USER=' .env | cut -d= -f2-)}
 # The bot's token; on a server whose game server runs without the bot (one bot can only be logged in
 # once), WATCHDOG_DISCORD_TOKEN in .env gives it to the alerts alone (they only send DMs).
 token=$(grep -E '^WATCHDOG_DISCORD_TOKEN=' .env | cut -d= -f2-)
@@ -47,7 +49,7 @@ checks=(
 one_shot="volumes-init artisan osu-web-build"
 
 dm() {
-	[ -n "$token" ] || return 0
+	[ -n "$token" ] && [ -n "$admin" ] || return 0
 	local channel body
 	channel=$(curl -s -m 15 -X POST "https://discord.com/api/v10/users/@me/channels" \
 		-H "Authorization: Bot $token" -H "Content-Type: application/json" \
@@ -60,6 +62,11 @@ dm() {
 		-H "Authorization: Bot $token" -H "Content-Type: application/json" \
 		-d "{\"content\":\"$body\"}"
 }
+
+if [ -z "$admin" ] && [[ "${1:-}" == --test || "${1:-}" == --status ]]; then
+	echo "WATCHDOG_DISCORD_USER isn't set (in .env or the environment): checks run, but no DMs are sent." >&2
+	[ "${1:-}" = "--test" ] && exit 1
+fi
 
 if [ "${1:-}" = "--test" ]; then
 	dm "✅ Alerts are on: you'll get a DM here when the website, bancho or lazer's servers stop answering, when the VM runs short of disk, memory or CPU, when a container stops or crashes, or when requests get slow; and again when it's fine." \
