@@ -6,7 +6,7 @@
 #   podman compose -f deploy/docker/docker-compose.yml up -d mysql redis
 #
 # Usage:
-#   scripts/dev-server.sh                                  # http://127.0.0.1:5099, MySQL on
+#   scripts/dev-server.sh                                  # http://127.0.0.1:5000, MySQL on
 #   PORT=5100 scripts/dev-server.sh                        # different port
 #   TOMYUM_DATABASE__PASSWORD=secret scripts/dev-server.sh # override the DB password
 #   DB=off scripts/dev-server.sh                           # in-memory repo, no database

@@ -67,9 +67,9 @@ performance:
 # osu!Direct in-game beatmap browser. Proxies search and set-info to a mino.pw-compatible
 # beatmap mirror and redirects .osz downloads to that mirror.
 direct:
-  # Base URL of the beatmap mirror (no trailing slash).
-  # catboy.best is the recommended default — free, no key required.
-  mirrorBaseUrl: "https://catboy.best"
+  # Base URL of the beatmap mirror (no trailing slash). The default, osu.direct, needs no key; others with the
+  # same API (catboy.best, nerinyan.moe, ...) work too.
+  mirrorBaseUrl: "https://osu.direct"
   # API path for search requests. Appended to mirrorBaseUrl with query string.
   searchPath: "/api/search"
   # Path template for single-set lookup by id. {0} = set id.
@@ -82,15 +82,9 @@ redis:
   configuration: "redis:6379"
 
 irc:
-  # IRC bridge for external bots. See memories/protocols/irc.md.
+  # IRC for players and bots (docs: IRC).
   enabled: true
   port: 6667
-
-performance:
-  # PP/difficulty engine. native = in-process ppy.osu.Game.Rulesets (ADR-0005 default).
-  # sidecar = call out to a rosu-pp service if throughput demands it later.
-  engine: "native"
-  sidecarUrl: ""
 
 # --------------------------------------------------------------------------
 # Storage: replays, screenshots and custom beatmap sets/media in object storage too (docs: object storage).

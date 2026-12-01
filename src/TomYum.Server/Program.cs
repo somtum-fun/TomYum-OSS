@@ -116,6 +116,7 @@ if (databaseOptions.Enabled)
 else
 {
     builder.Services.AddSingleton<IUserRepository, InMemoryUserRepository>();
+    builder.Services.AddSingleton<IBeatmapRepository, TomYum.Server.Beatmaps.InMemoryBeatmapRepository>();
     builder.Services.AddSingleton<IScoreRepository, InMemoryScoreRepository>();
     builder.Services.AddSingleton<IUserStatsRepository, InMemoryUserStatsRepository>();
     builder.Services.AddSingleton<IUserAchievementRepository, InMemoryUserAchievementRepository>();
