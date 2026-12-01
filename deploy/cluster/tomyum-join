@@ -324,7 +324,10 @@ def do_join(c, req):
         die(f"public_ip {public_ip!r} isn't an address")
     private_ip = str(req.get("private_ip") or "")
     if private_ip:
-        ipaddress.ip_address(private_ip)
+        try:
+            ipaddress.ip_address(private_ip)
+        except ValueError:
+            die(f"private_ip {private_ip!r} isn't an address")
     user = str(req.get("ssh_user", "tomyum"))
     port = int(req.get("ssh_port", 22))
     if not USER_RE.match(user) or not 0 < port < 65536:

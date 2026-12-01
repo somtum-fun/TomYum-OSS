@@ -3,6 +3,13 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
+## Unreleased
+
+### Added
+- `deploy/cluster`: a new VM joins the cluster with one script (`join.sh join <token>`, the token from
+  `tomyum-join token` on the main node: one use, 2 hours by default); a joined node can drain, rejoin or leave
+  itself, and a drained node doesn't serve again after a reboot. The join key only runs `tomyum-join`'s fixed actions.
+
 ## 1.3.0 (2026-12-01)
 
 ### Added
