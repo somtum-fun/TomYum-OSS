@@ -33,8 +33,18 @@ data:
   TOMYUM_Database__Name: "tomyum"
   TOMYUM_Database__User: "tomyum"
   TOMYUM_Redis__Configuration: "redis:6379"
-  TOMYUM_storage__Enabled: "true"
-  TOMYUM_storage__DefaultProviders__0: "r2"
+  # With the website (osu-web) on the same MySQL: accounts are the website's, in its database (usually "osu"); TomYum
+  # keeps its own tables in Database__Name, which it creates and migrates itself. The user needs rights on both.
+  # Without it, TomYum has its own accounts. See docs/osu-web.md.
+  # TOMYUM_Database__OsuWebName: "osu"
+  # Shared files (replays, screenshots, custom maps) between the nodes: an S3-compatible store every pod reaches
+  # (Garage, MinIO, SeaweedFS, Cloudflare R2, AWS S3...). Without one each pod keeps its own files, and a replay saved
+  # on one node isn't there on the others. Uncomment and fill in, with the keys in the Secret below:
+  # TOMYUM_storage__Providers__s3__Kind: "AwsS3"          # any S3-compatible store; CloudflareR2 for R2
+  # TOMYUM_storage__Providers__s3__Endpoint: "http://garage.storage.svc:3900"
+  # TOMYUM_storage__Providers__s3__Region: "garage"       # what the store expects (R2: auto)
+  # TOMYUM_storage__Providers__s3__Bucket: "tomyum"
+  # TOMYUM_storage__DefaultProviders__0: "s3"
 ---
 apiVersion: v1
 kind: Secret
@@ -46,8 +56,9 @@ stringData:
   # Placeholders — inject real values via your secret manager / sealed-secrets. Never commit.
   TOMYUM_Database__Password: "CHANGE_ME"
   TOMYUM_Osu__ApiKey: ""
-  TOMYUM_storage__Providers__r2__AccessKey: "CHANGE_ME"
-  TOMYUM_storage__Providers__r2__SecretKey: "CHANGE_ME"
+  # With shared files (the ConfigMap's storage lines):
+  # TOMYUM_storage__Providers__s3__AccessKey: "CHANGE_ME"
+  # TOMYUM_storage__Providers__s3__SecretKey: "CHANGE_ME"
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -69,6 +80,16 @@ spec:
         app: tomyum-server
     spec:
       terminationGracePeriodSeconds: 30
+      # One node per machine where possible: a machine dying then takes one node's players, not several.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: tomyum-server
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: server
           image: tomyum/server:dev # built from deploy/docker/Dockerfile, PROJECT=src/TomYum.Server
@@ -97,17 +118,23 @@ spec:
               memory: 1Gi
             limits:
               memory: 4Gi
+          # The first start migrates the database: up to 5 minutes before liveness applies.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
               port: 8080
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            periodSeconds: 5
+            failureThreshold: 2
           livenessProbe:
             httpGet:
               path: /health
               port: 8080
-            initialDelaySeconds: 10
             periodSeconds: 20
 ---
 # Each node's own address (tomyum-server-N.tomyum-nodes...), for forwarding between nodes.
@@ -137,6 +164,21 @@ spec:
   ports:
     - port: 80
       targetPort: 8080
+---
+# IRC (6667) and old clients' TCP bancho (13380-13384, when turned on) are plain TCP: a LoadBalancer Service (k3s:
+# ServiceLB opens them on every machine). A connection stays on the node it reached; TomYum delivers to it there.
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: tomyum-tcp
+#   namespace: tomyum
+# spec:
+#   type: LoadBalancer
+#   externalTrafficPolicy: Local   # keeps the player's address
+#   selector:
+#     app: tomyum-server
+#   ports:
+#     - { name: irc, port: 6667, targetPort: 6667 }
 # Not here: the website (osu-web), the spectator server, the score processor and indexer, MySQL and Redis
 # (deploy/production has them as compose services; on Kubernetes give each its own Deployment or a managed
 # service). One TomYum node may also run on its own without cluster mode: replicas 1 and TOMYUM_Cluster__Enabled

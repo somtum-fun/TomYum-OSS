@@ -10,6 +10,11 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
   `tomyum-join token` on the main node: one use, 2 hours by default); a joined node can drain, rejoin or leave
   itself, and a drained node doesn't serve again after a reboot. The join key only runs `tomyum-join`'s fixed actions.
 
+### Fixed
+- `deploy/k8s` starts as shipped: the example storage provider (no bucket) stopped the server at startup; shared files
+  are now a commented S3 example, the website's accounts a commented line. A startup probe gives the first start
+  (database migrations) up to 5 minutes; nodes prefer one per machine; a commented LoadBalancer for IRC.
+
 ## 1.3.0 (2026-12-01)
 
 ### Added
