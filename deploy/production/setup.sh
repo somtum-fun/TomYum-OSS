@@ -238,6 +238,11 @@ if ! done_step build; then
 	step "5. Building the images (the first time takes 10-20 minutes)"
 	compose --profile build build osu-web-build
 	compose build
+	# The notification server is ppy's with one fix, built from the website's checkout (not on a registry).
+	notification_image=$(env_get NOTIFICATION_SERVER_IMAGE); notification_image=${notification_image:-tomyum/osu-notification-server:b0271b7-jwt}
+	if ! "${DOCKER[@]}" image inspect "$notification_image" >/dev/null 2>&1; then
+		bash "$osu_web_path/docker/notification-server/build.sh" "${DOCKER[*]}"
+	fi
 	mark build
 fi
 

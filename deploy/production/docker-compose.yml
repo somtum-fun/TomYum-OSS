@@ -213,8 +213,10 @@ services:
     command: ["list"]
     profiles: [tools]
 
+  # Our build of ppy's notification server (osu-web's docker/notification-server/build.sh; setup.sh builds it): ppy's
+  # :latest is Node 18 (end of life) and :master breaks every OAuth socket (lazer's chat and notifications).
   notification-server:
-    image: pppy/osu-notification-server
+    image: ${NOTIFICATION_SERVER_IMAGE:-tomyum/osu-notification-server:b0271b7-jwt}
     restart: unless-stopped
     environment:
       <<: *osu-web-env
