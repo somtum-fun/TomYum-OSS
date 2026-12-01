@@ -6,6 +6,10 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 ## Unreleased
 
 ### Added
+- **Custom medals**: players ask for a medal on the website (name, description, hint, category, icon) with an unlock
+  rule in bancho.py's condition language (`score.acc`, `score.mods`, `score.bmap.diff`, …); once the Medal Team approves
+  it, the game awards it to stable plays at submission and to lazer plays when they're processed, with the in-game
+  pop-up. Staff list them through `/_admin/medals`.
 - **Object storage** for replays, screenshots and custom beatmap sets and media: any S3-compatible store (AWS S3,
   Cloudflare R2, MinIO, Backblaze B2, Wasabi, OVH) or Azure Blob Storage (a connection string, or the account name and
   key), routed per asset type (`storage:*`, off by default). The server keeps its own folders; the store holds a copy,

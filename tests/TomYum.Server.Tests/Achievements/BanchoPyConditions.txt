@@ -1,0 +1,86 @@
+(score.mods & 1 == 0) and 1 <= score.sr < 2 and mode_vn == 0
+(score.mods & 1 == 0) and 2 <= score.sr < 3 and mode_vn == 0
+(score.mods & 1 == 0) and 3 <= score.sr < 4 and mode_vn == 0
+(score.mods & 1 == 0) and 4 <= score.sr < 5 and mode_vn == 0
+(score.mods & 1 == 0) and 5 <= score.sr < 6 and mode_vn == 0
+(score.mods & 1 == 0) and 6 <= score.sr < 7 and mode_vn == 0
+(score.mods & 1 == 0) and 7 <= score.sr < 8 and mode_vn == 0
+(score.mods & 1 == 0) and 8 <= score.sr < 9 and mode_vn == 0
+(score.mods & 1 == 0) and 9 <= score.sr < 10 and mode_vn == 0
+(score.mods & 1 == 0) and 10 <= score.sr < 11 and mode_vn == 0
+score.perfect and 1 <= score.sr < 2 and mode_vn == 0
+score.perfect and 2 <= score.sr < 3 and mode_vn == 0
+score.perfect and 3 <= score.sr < 4 and mode_vn == 0
+score.perfect and 4 <= score.sr < 5 and mode_vn == 0
+score.perfect and 5 <= score.sr < 6 and mode_vn == 0
+score.perfect and 6 <= score.sr < 7 and mode_vn == 0
+score.perfect and 7 <= score.sr < 8 and mode_vn == 0
+score.perfect and 8 <= score.sr < 9 and mode_vn == 0
+score.perfect and 9 <= score.sr < 10 and mode_vn == 0
+score.perfect and 10 <= score.sr < 11 and mode_vn == 0
+500 <= score.max_combo < 750 and mode_vn == 0
+750 <= score.max_combo < 1000 and mode_vn == 0
+1000 <= score.max_combo < 2000 and mode_vn == 0
+2000 <= score.max_combo and mode_vn == 0
+(score.mods & 1 == 0) and 1 <= score.sr < 2 and mode_vn == 1
+(score.mods & 1 == 0) and 2 <= score.sr < 3 and mode_vn == 1
+(score.mods & 1 == 0) and 3 <= score.sr < 4 and mode_vn == 1
+(score.mods & 1 == 0) and 4 <= score.sr < 5 and mode_vn == 1
+(score.mods & 1 == 0) and 5 <= score.sr < 6 and mode_vn == 1
+(score.mods & 1 == 0) and 6 <= score.sr < 7 and mode_vn == 1
+(score.mods & 1 == 0) and 7 <= score.sr < 8 and mode_vn == 1
+(score.mods & 1 == 0) and 8 <= score.sr < 9 and mode_vn == 1
+score.perfect and 1 <= score.sr < 2 and mode_vn == 1
+score.perfect and 2 <= score.sr < 3 and mode_vn == 1
+score.perfect and 3 <= score.sr < 4 and mode_vn == 1
+score.perfect and 4 <= score.sr < 5 and mode_vn == 1
+score.perfect and 5 <= score.sr < 6 and mode_vn == 1
+score.perfect and 6 <= score.sr < 7 and mode_vn == 1
+score.perfect and 7 <= score.sr < 8 and mode_vn == 1
+score.perfect and 8 <= score.sr < 9 and mode_vn == 1
+(score.mods & 1 == 0) and 1 <= score.sr < 2 and mode_vn == 2
+(score.mods & 1 == 0) and 2 <= score.sr < 3 and mode_vn == 2
+(score.mods & 1 == 0) and 3 <= score.sr < 4 and mode_vn == 2
+(score.mods & 1 == 0) and 4 <= score.sr < 5 and mode_vn == 2
+(score.mods & 1 == 0) and 5 <= score.sr < 6 and mode_vn == 2
+(score.mods & 1 == 0) and 6 <= score.sr < 7 and mode_vn == 2
+(score.mods & 1 == 0) and 7 <= score.sr < 8 and mode_vn == 2
+(score.mods & 1 == 0) and 8 <= score.sr < 9 and mode_vn == 2
+score.perfect and 1 <= score.sr < 2 and mode_vn == 2
+score.perfect and 2 <= score.sr < 3 and mode_vn == 2
+score.perfect and 3 <= score.sr < 4 and mode_vn == 2
+score.perfect and 4 <= score.sr < 5 and mode_vn == 2
+score.perfect and 5 <= score.sr < 6 and mode_vn == 2
+score.perfect and 6 <= score.sr < 7 and mode_vn == 2
+score.perfect and 7 <= score.sr < 8 and mode_vn == 2
+score.perfect and 8 <= score.sr < 9 and mode_vn == 2
+(score.mods & 1 == 0) and 1 <= score.sr < 2 and mode_vn == 3
+(score.mods & 1 == 0) and 2 <= score.sr < 3 and mode_vn == 3
+(score.mods & 1 == 0) and 3 <= score.sr < 4 and mode_vn == 3
+(score.mods & 1 == 0) and 4 <= score.sr < 5 and mode_vn == 3
+(score.mods & 1 == 0) and 5 <= score.sr < 6 and mode_vn == 3
+(score.mods & 1 == 0) and 6 <= score.sr < 7 and mode_vn == 3
+(score.mods & 1 == 0) and 7 <= score.sr < 8 and mode_vn == 3
+(score.mods & 1 == 0) and 8 <= score.sr < 9 and mode_vn == 3
+score.perfect and 1 <= score.sr < 2 and mode_vn == 3
+score.perfect and 2 <= score.sr < 3 and mode_vn == 3
+score.perfect and 3 <= score.sr < 4 and mode_vn == 3
+score.perfect and 4 <= score.sr < 5 and mode_vn == 3
+score.perfect and 5 <= score.sr < 6 and mode_vn == 3
+score.perfect and 6 <= score.sr < 7 and mode_vn == 3
+score.perfect and 7 <= score.sr < 8 and mode_vn == 3
+score.perfect and 8 <= score.sr < 9 and mode_vn == 3
+score.mods == 32
+score.mods & 8
+score.mods & 16384
+score.mods & 16
+score.mods & 64
+score.mods & 1024
+score.mods & 2
+score.mods & 1
+score.mods & 512
+score.mods & 256
+score.mods & 4096
+(score.mods & 1 == 0) and score.bmap.id == 2559287 and 85 <= score.acc
+(score.mods & 1 == 0) and score.bmap.creator == "No0b"
+score.mods & 16 and score.bmap.set_id == 292301 and score.nmiss == 1

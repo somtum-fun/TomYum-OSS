@@ -173,6 +173,9 @@ public sealed class OsuWebPerformanceWatcher : BackgroundService
             // Pack medals (ppy's processor can't give them here: see PackMedalAwarder).
             if (services.GetService<Achievements.PackMedalAwarder>() is { } packs)
                 await packs.CheckAsync(fresh, cancellationToken).ConfigureAwait(false);
+            // Custom medals for lazer plays (stable plays get theirs at submission).
+            if (services.GetService<Achievements.CustomMedals>() is { } custom)
+                await custom.CheckLazerAsync(services, fresh, cancellationToken).ConfigureAwait(false);
             // Country rankings: the processor updates players, not their countries.
             if (services.GetService<TomYum.Persistence.OsuWeb.OsuWebPackCompletion>() is { } scores && services.GetService<OsuWebSync>() is { } sync)
                 await sync.RecalculateCountriesOfAsync(await scores.PlayersOfScoresAsync(fresh, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);

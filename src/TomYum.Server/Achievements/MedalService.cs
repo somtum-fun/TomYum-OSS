@@ -88,6 +88,11 @@ public static class MedalService
     public static string FormatAchievementsNew(IReadOnlyList<Medal> medals)
     {
         ArgumentNullException.ThrowIfNull(medals);
-        return string.Join("/", medals.Select(m => $"{m.File}+{m.Name}+{m.Description}"));
+        return string.Join("/", medals.Select(m => $"{m.File}+{Clean(m.Name)}+{Clean(m.Description)}"));
     }
+
+    // The field's own separators (+ between parts, / between medals, | between fields, a line break
+    // between charts) can't be in a name or description: custom medals' are players' words.
+    private static string Clean(string text) =>
+        text.Replace('+', '&').Replace('/', '-').Replace('|', '-').Replace('\n', ' ').Replace('\r', ' ');
 }

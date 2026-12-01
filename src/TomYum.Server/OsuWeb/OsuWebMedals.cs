@@ -128,7 +128,7 @@ public sealed partial class OsuWebMedals
             var ids = string.Join(',', rows.Select(r => r.Id.ToString(CultureInfo.InvariantCulture)));
 #pragma warning disable EF1002 // numbers only
             changed += await _osuWeb.Database.ExecuteSqlRawAsync(
-                $"DELETE FROM osu_achievements WHERE achievement_id NOT IN ({ids})", cancellationToken).ConfigureAwait(false);
+                $"DELETE FROM osu_achievements WHERE achievement_id NOT IN ({ids}) AND achievement_id < {OsuWebCustomMedals.IdFloor}", cancellationToken).ConfigureAwait(false);
 #pragma warning restore EF1002
         }
         return changed;

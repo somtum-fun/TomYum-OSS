@@ -141,6 +141,9 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddSingleton(sp => new OsuWebScoreIndexing(
         sp.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>(), databaseOptions.OsuWebIndexPrefix));
     builder.Services.AddScoped<OsuWebMedals>();
+    // Custom medals (players ask for them on the website, the Medal Team approves them).
+    builder.Services.AddScoped<TomYum.Persistence.OsuWeb.OsuWebCustomMedals>();
+    builder.Services.AddSingleton<TomYum.Server.Achievements.CustomMedals>();
     builder.Services.AddScoped<TomYum.Server.Achievements.MedalRebuild>();
     var interopOptions = new OsuWebInteropOptions();
     builder.Configuration.GetSection(OsuWebInteropOptions.SectionName).Bind(interopOptions);

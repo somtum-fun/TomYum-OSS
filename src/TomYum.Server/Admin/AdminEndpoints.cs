@@ -69,6 +69,7 @@ public static class AdminEndpoints
         admin.MapGet("/users/{userId:int}/pp-history/{mode:int}", PpHistoryJob.GetAsync);
         admin.MapAccounts();
         TomYum.Server.LastFm.LastFmEndpoints.MapLastFm(admin);
+        admin.MapCustomMedals();
         admin.MapPost("/beatmaps/import", ImportBeatmapAsync);
         admin.MapGet("/beatmapsets/{setId:int}", GetSetAsync);
         admin.MapPost("/beatmapsets/{setId:int}/status", ChangeStatusAsync);

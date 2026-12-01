@@ -668,6 +668,57 @@ public static class ScoreSubmissionEndpoint
                 logger.LogWarning(ex, "Achievement check failed for user {UserId} on beatmap {BeatmapId}; submission continues", user.Id, beatmap.Id);
             }
         }
+        // Custom medals (players make them on the website, the medal team approves them): bancho.py's
+        // rules over this play. Like the built-in ones, best-effort.
+        if (CustomMedals.CanEarn(passed, (Mods)mods, user.IsRestricted) && context.RequestServices.GetService<CustomMedals>() is { } customMedals)
+        {
+            try
+            {
+                var play = new MedalPlay
+                {
+                    Id = score.Id,
+                    Mods = mods,
+                    Perfect = perfect,
+                    MaxCombo = maxCombo,
+                    Pp = ppValue,
+                    Accuracy = accuracyPct,
+                    Score = scoreValue,
+                    Count300 = n300,
+                    Count100 = n100,
+                    Count50 = n50,
+                    CountMiss = nmiss,
+                    CountGeki = ngeki,
+                    CountKatu = nkatu,
+                    Grade = MedalPlay.GradeNumber(grade),
+                    Passed = passed,
+                    Rank = scoreRank,
+                    ModeVn = mode,
+                    Mode = MedalPlay.ModeNumber(mode, mods),
+                    Beatmap = new MedalPlayBeatmap
+                    {
+                        Id = beatmap.Id,
+                        SetId = beatmap.SetId,
+                        Artist = beatmap.Artist,
+                        Title = beatmap.Title,
+                        Version = beatmap.Version,
+                        Creator = beatmap.Creator,
+                        Status = (int)beatmap.Status,
+                        Mode = beatmap.Mode,
+                        Diff = beatmap.StarRating,
+                        TotalLength = beatmap.TotalLength,
+                    },
+                };
+                var custom = await customMedals.AwardAsync(
+                    achievements, user.Id, play, ct => MedalService.StarRatingAsync(pp, beatmap, mode, mods, ct), DateTime.UtcNow, cancellationToken)
+                    .ConfigureAwait(false);
+                if (custom.Count > 0)
+                    newMedals = [.. newMedals, .. custom];
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Custom medal check failed for user {UserId} on beatmap {BeatmapId}; submission continues", user.Id, beatmap.Id);
+            }
+        }
         if (newMedals.Count > 0)
         {
             try
