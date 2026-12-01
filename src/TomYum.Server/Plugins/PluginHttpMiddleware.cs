@@ -25,7 +25,8 @@ public static class PluginHttpMiddleware
                 return;
             }
 
-            if (match.Route.RequireAuth && ResolveUserId(context) is null)
+            var userId = await ResolveUserIdAsync(context).ConfigureAwait(false);
+            if (match.Route.RequireAuth && userId is null)
             {
                 // Session-token auth is provided by the Session plugin (Phase 4); until then an
                 // auth-required plugin route is unauthorized rather than silently public.
@@ -44,7 +45,7 @@ public static class PluginHttpMiddleware
                 query,
                 headers,
                 body,
-                ResolveUserId(context));
+                userId);
 
             PluginHttpResponse response;
             try
@@ -75,8 +76,22 @@ public static class PluginHttpMiddleware
     }
 
     /// <summary>The authenticated user id for this request, or null. Set by the Session plugin later.</summary>
-    private static long? ResolveUserId(HttpContext context) =>
-        context.Items.TryGetValue("tomyum.plugin.userid", out var value) && value is long id ? id : null;
+    /// <summary>
+    /// Who sent a plugin route's request: the one set for it by the host, else a lazer login's
+    /// (<c>Authorization: Bearer</c>, checked as <see cref="Beatmaps.LazerTokens"/> does: the website's signature,
+    /// lazer's client, not revoked). Null when neither.
+    /// </summary>
+    internal static async Task<long?> ResolveUserIdAsync(HttpContext context)
+    {
+        if (context.Items.TryGetValue("tomyum.plugin.userid", out var value) && value is long id)
+            return id;
+        if (!context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            || context.RequestServices?.GetService<Beatmaps.LazerTokens>() is not { } tokens)
+        {
+            return null;
+        }
+        return await tokens.UserIdAsync(context.Request, context.RequestAborted).ConfigureAwait(false) is { } lazer ? lazer : null;
+    }
 
     private static string? FirstLabel(string host)
     {

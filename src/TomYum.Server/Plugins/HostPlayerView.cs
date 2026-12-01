@@ -45,6 +45,8 @@ internal sealed class HostPlayerView : IHostPlayerView
             p.BeatmapMd5,
             p.BeatmapId,
             (uint)p.Mods,
-            p.GameMode);
+            p.GameMode,
+            player.Build.Version.Length == 0 ? null : player.Build.Version.Length <= 64 ? player.Build.Version : player.Build.Version[..64],
+            player.Build.Version.Length == 0 ? null : player.Build.IsLegacy ? "legacy" : "stable");
     }
 }

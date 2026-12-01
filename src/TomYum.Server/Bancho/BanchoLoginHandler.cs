@@ -337,6 +337,13 @@ public sealed class BanchoLoginHandler
 
         // Old builds must be this server's patched ones, signed and clean (Anticheat:OldClients).
         var build = ClientBuild.Parse(request.OsuVersion) with { HandlesVerification = request.HandlesVerification };
+        // A build a plugin ended the session of (IHostPlayerControl): refused for a while with the reason, so the
+        // player sees it when the client logs in again.
+        if (user.Id != BanchoBot.UserId && _services?.GetService<BuildRefusals>()?.ReasonFor(user.Id, request.OsuVersion) is { } refusedBuild)
+        {
+            await RecordLoginAsync(user.Id, "build_refused", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
+            return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, refusedBuild), null);
+        }
         if (_oldClientProof is not null && build.IsLegacy && user.Id != BanchoBot.UserId
             && await OldClientRefusalAsync(user, request, cancellationToken).ConfigureAwait(false) is { } refusal
             && _oldClientProof.Require)

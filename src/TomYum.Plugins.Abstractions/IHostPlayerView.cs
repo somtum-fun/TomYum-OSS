@@ -31,6 +31,8 @@ public interface IHostPlayerView
 /// <param name="BeatmapId">Current beatmap id, or 0.</param>
 /// <param name="Mods">Active mods bitmask.</param>
 /// <param name="GameMode">Combined gamemode (0-11: vanilla 0-3, relax +4, autopilot +8).</param>
+/// <param name="ClientVersion">The version string the client logged in with (e.g. <c>b20261118.1</c>), or null.</param>
+/// <param name="ClientKind"><c>legacy</c> (a build from before 2016) or <c>stable</c> (any later one); null for lazer.</param>
 public sealed record PluginPlayerInfo(
     long UserId,
     string Username,
@@ -40,4 +42,6 @@ public sealed record PluginPlayerInfo(
     string BeatmapMd5,
     long BeatmapId,
     uint Mods,
-    int GameMode);
+    int GameMode,
+    string? ClientVersion = null,
+    string? ClientKind = null);

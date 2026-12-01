@@ -40,6 +40,16 @@ internal sealed class PluginContext : IPluginContext
     /// Host services only trusted plugins (the ones with <see cref="Data"/>) get: every host service, and the ones
     /// that act as a player or read their private details.
     /// </summary>
+    /// <summary>The host's own views and controls, which a plugin can't replace for the others.</summary>
+    internal static readonly IReadOnlySet<Type> HostViews = new HashSet<Type>
+    {
+        typeof(IHostPlayerView),
+        typeof(IHostOnlineCounts),
+        typeof(IHostMessenger),
+        typeof(IHostSpectating),
+        typeof(IHostPlayerControl),
+    };
+
     internal static readonly IReadOnlySet<Type> TrustedOnly = new HashSet<Type>
     {
         typeof(IServiceProvider),
@@ -78,7 +88,8 @@ internal sealed class PluginContext : IPluginContext
         where TService : class
     {
         // The host's own (IServiceProvider and the host views) can't be replaced by a plugin.
-        if (TrustedOnly.Contains(typeof(TService)) || typeof(TService).Assembly != typeof(IPluginContext).Assembly)
+        if (TrustedOnly.Contains(typeof(TService)) || HostViews.Contains(typeof(TService))
+            || typeof(TService).Assembly != typeof(IPluginContext).Assembly)
             throw new ArgumentException("A plugin can only publish a service as a type from TomYum.Plugins.Abstractions.", nameof(service));
         _hostServices.Register(service);
     }

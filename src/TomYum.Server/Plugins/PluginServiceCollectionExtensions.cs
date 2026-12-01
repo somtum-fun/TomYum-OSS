@@ -34,6 +34,8 @@ public static class PluginServiceCollectionExtensions
         services.AddSingleton<IHostPlayerView, HostPlayerView>();
         services.AddSingleton<IHostOnlineCounts, HostOnlineCountsView>();
         services.AddSingleton<IHostMessenger, HostMessenger>();
+        services.AddSingleton<TomYum.Server.Bancho.BuildRefusals>();
+        services.AddSingleton<IHostPlayerControl, HostPlayerControl>();
         services.AddSingleton<IHostSpectating, HostSpectating>();
 
         // Anti-cheat challenge service: exposed to plugins via GetHostService<IChallengeService>().

@@ -82,6 +82,8 @@ internal sealed class PluginHostService : IHostedService
         _hostServices.Register(_onlineCounts);
         _hostServices.Register(_messenger);
         _hostServices.Register(_spectating);
+        if (_services.GetService<IHostPlayerControl>() is { } playerControl)
+            _hostServices.Register(playerControl);
         // Everything else, for trusted plugins only (PluginContext hands it out only with Data).
         _hostServices.Register(_services);
         _hostServices.Register(_challengeService);
