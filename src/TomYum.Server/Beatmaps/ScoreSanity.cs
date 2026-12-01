@@ -16,8 +16,8 @@ public sealed class ScoreSanityOptions
 {
     public const string Section = "Scores:Sanity";
 
-    /// <summary>Off: nothing is held for its pp.</summary>
-    public bool Enabled { get; set; } = true;
+    /// <summary>Off by default: no play is judged by its pp. Impossible values are refused either way (ScoreChecks).</summary>
+    public bool Enabled { get; set; }
 
     /// <summary>A vanilla play above this many pp is held (0: no absolute line).</summary>
     public double MaxPp { get; set; } = 2_000;

@@ -101,7 +101,7 @@ public class ScoreSanityTests
     [InlineData(0, -5, null, false)]
     public void The_pp_line(int gameMode, double pp, double? top, bool held)
     {
-        var reason = ScoreSanity.Extreme(new ScoreSanityOptions(), gameMode, pp, top);
+        var reason = ScoreSanity.Extreme(new ScoreSanityOptions { Enabled = true }, gameMode, pp, top);
         Assert.Equal(held, reason is not null);
         if (reason is not null)
             Assert.Equal(ScoreSanity.PpCode, reason.Code);
@@ -110,7 +110,7 @@ public class ScoreSanityTests
     [Fact]
     public void A_mode_can_have_its_own_line_and_the_check_can_be_off()
     {
-        var options = new ScoreSanityOptions { MaxPpByMode = { ["vn!mania"] = 1_000, ["rx"] = 0 } };
+        var options = new ScoreSanityOptions { Enabled = true, MaxPpByMode = { ["vn!mania"] = 1_000, ["rx"] = 0 } };
         Assert.NotNull(ScoreSanity.Extreme(options, 3, 1_001, null));
         Assert.Null(ScoreSanity.Extreme(options, 0, 1_001, null));
         Assert.Null(ScoreSanity.Extreme(options, 4, 50_000, null)); // 0: no absolute line for Relax
