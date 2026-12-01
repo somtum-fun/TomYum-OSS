@@ -50,6 +50,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
 - `1.0.0` (2026-12-01): the first stable release ([CHANGELOG.md](../CHANGELOG.md)). Tournament referees, limits under
   load and abuse, score submission about 3x faster under load (global ranks batched), sturdier background jobs. SemVer
   from here on.
+- `1.2.0` (2026-12-01): plugins can end a stable session (and refuse that build for an hour) and see each player's
+  client; plugin routes know lazer players; sign-up routing and new-device wording fixes.
 - `1.1.0` (2026-12-01): object storage (S3-compatible and Azure Blob), custom medals, an update check against GitHub
   Releases, a mod filter for leaderboards and bests, fixes (first-score races, running without a database).
 

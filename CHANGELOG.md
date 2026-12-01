@@ -3,6 +3,28 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
+## 1.2.0 (2026-12-01)
+
+### Added
+- Plugins: `IHostPlayerControl.EndSessionAsync(userId, reason, refuseSameBuild)` ends an osu!(stable) player's session;
+  with `refuseSameBuild`, that account's logins on the same client version are refused for an hour with the reason as
+  the login error (a different build gets in at once). `IHostPlayerView`'s players carry `ClientVersion` and
+  `ClientKind` (`legacy` or `stable`).
+- Plugin routes recognise a lazer player: `AuthenticatedUserId` is set from their login (`Authorization: Bearer`,
+  checked against the website's signature, lazer's client and revocation), and `requireAuth` routes accept it.
+
+### Changed
+- A plugin can no longer replace the host's own services (`IHostPlayerView`, `IHostOnlineCounts`, `IHostMessenger`,
+  `IHostSpectating`, `IHostPlayerControl`) with `PublishHostService`.
+- The new-device messages always say "new device" and "your account" (never a bare "verified"); the login flow is the
+  same.
+
+### Fixed
+- Every game sign-up (`POST /users` from the game) goes to TomYum, which passes lazer's form on to the website; a stable
+  build that sent `Accept: application/json` was sent to the website and couldn't show its answer. All Caddyfiles.
+- `deploy/k8s`: the storage default provider is `TOMYUM_storage__DefaultProviders__0` (a list); the old key was
+  ignored.
+
 ## 1.1.0 (2026-12-01)
 
 ### Added
