@@ -23,4 +23,7 @@ public enum AssetType
 
     /// <summary>Beatmap background / preview audio and other set media.</summary>
     BeatmapMedia,
+
+    /// <summary>The server's own images staff upload: profile badges, tournament banners, medal icons.</summary>
+    SiteAsset,
 }

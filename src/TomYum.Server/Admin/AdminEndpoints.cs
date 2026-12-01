@@ -113,8 +113,8 @@ public static class AdminEndpoints
         // Replay of a website score (osu-web's replay download fetches it from here).
         admin.MapGet("/replays/website-score/{osuWebScoreId:long}", async (long osuWebScoreId, OsuWebScoreMirror mirror, IConfiguration configuration, CancellationToken cancellationToken) =>
             await mirror.GetTomYumScoreIdAsync((ulong)osuWebScoreId, cancellationToken).ConfigureAwait(false) is { } scoreId
-                && ReplayFiles.Exists(configuration, scoreId)
-                ? Results.File(ReplayFiles.PathFor(configuration, scoreId), "application/octet-stream")
+                && ReplayFiles.Local(configuration, scoreId) is { } replayPath
+                ? Results.File(replayPath, "application/octet-stream")
                 : Results.NotFound());
         admin.MapGet("/chat",async (int? userId, string? target, long? before, int? limit, IChatLogRepository chat, CancellationToken cancellationToken) =>
             Results.Ok(await chat.ListAsync(new ChatLogQuery(userId, target, before, limit ?? 100), cancellationToken).ConfigureAwait(false)));

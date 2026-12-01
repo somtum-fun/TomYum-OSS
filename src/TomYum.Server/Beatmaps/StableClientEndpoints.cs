@@ -409,15 +409,20 @@ public static partial class StableClientEndpoints
         var directory = ScreenshotDirectory(configuration);
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory, name), bytes, cancellationToken).ConfigureAwait(false);
+        SharedFiles.Current?.Uploaded(TomYum.Storage.AssetType.Screenshot, "screenshots/" + name, Path.Combine(directory, name));
         return Results.Text(name, "text/plain");
     }
 
-    internal static IResult HandleScreenshotFile(string file, IConfiguration configuration)
+    internal static async Task<IResult> HandleScreenshotFile(string file, IConfiguration configuration, CancellationToken cancellationToken)
     {
         if (!ScreenshotName().IsMatch(file))
             return Results.NotFound();
         var path = Path.Combine(ScreenshotDirectory(configuration), file);
-        return File.Exists(path) ? Results.File(path, file.EndsWith(".png", StringComparison.Ordinal) ? "image/png" : "image/jpeg") : Results.NotFound();
+        // On disk, or fetched from the object store (docs/object-storage.md).
+        var here = SharedFiles.Current is { } shared
+            ? await shared.FetchAsync(TomYum.Storage.AssetType.Screenshot, "screenshots/" + file, path, cancellationToken).ConfigureAwait(false)
+            : File.Exists(path);
+        return here ? Results.File(path, file.EndsWith(".png", StringComparison.Ordinal) ? "image/png" : "image/jpeg") : Results.NotFound();
     }
 
     /// <summary>

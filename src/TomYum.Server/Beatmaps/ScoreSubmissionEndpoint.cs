@@ -543,6 +543,7 @@ public static class ScoreSubmissionEndpoint
             Directory.CreateDirectory(replayDir);
             var replayPath = Path.Combine(replayDir, $"{score.Id}.osr");
             await File.WriteAllBytesAsync(replayPath, replayBytes, cancellationToken).ConfigureAwait(false);
+            ReplayFiles.Written(configuration, score.Id); // and in the object store, when one is set up
             logger.LogInformation("Replay saved: {Path} ({Bytes} bytes)", replayPath, replayBytes.Length);
         }
 

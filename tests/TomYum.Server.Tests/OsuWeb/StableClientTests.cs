@@ -97,8 +97,8 @@ public sealed class StableClientTests : OsuWebDatabaseTest, IDisposable
 
         var name = Assert.IsType<ContentHttpResult>(await StableClientEndpoints.HandleScreenshotAsync(context, configuration, default)).ResponseContent!;
         Assert.Matches(@"^[0-9a-f]{12}\.png$", name);
-        Assert.IsType<PhysicalFileHttpResult>(StableClientEndpoints.HandleScreenshotFile(name, configuration));
-        Assert.IsType<NotFound>(StableClientEndpoints.HandleScreenshotFile("../secret.png", configuration));
+        Assert.IsType<PhysicalFileHttpResult>(await StableClientEndpoints.HandleScreenshotFile(name, configuration, CancellationToken.None));
+        Assert.IsType<NotFound>(await StableClientEndpoints.HandleScreenshotFile("../secret.png", configuration, CancellationToken.None));
     }
 
     [MySqlFact]

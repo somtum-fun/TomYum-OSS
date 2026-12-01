@@ -476,7 +476,25 @@ builder.Services.AddSingleton(gatewayOptions);
 // Errors the server logs, for plugins (ServerErrorEvent): attached to the event bus once it exists.
 var pluginErrors = new TomYum.Server.Plugins.PluginErrorLoggerProvider();
 builder.Logging.AddProvider(pluginErrors);
+// Replays, screenshots and custom beatmap files in object storage too (docs/object-storage.md): off unless
+// Storage:Providers names one.
+var storageOptions = new TomYum.Storage.StorageOptions();
+builder.Configuration.GetSection(TomYum.Storage.StorageOptions.SectionName).Bind(storageOptions);
+if (storageOptions.Enabled && storageOptions.Providers.Count > 0)
+{
+    builder.Services.AddHttpClient("storage", http => http.Timeout = TimeSpan.FromMinutes(2));
+    builder.Services.AddSingleton<TomYum.Storage.IStorageRouter>(sp => new TomYum.Storage.StorageRouter(storageOptions,
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient("storage"), sp.GetRequiredService<TimeProvider>()));
+}
+builder.Services.AddSingleton(sp => new TomYum.Server.SharedFiles(sp.GetRequiredService<ILogger<TomYum.Server.SharedFiles>>(),
+    sp.GetRequiredService<TimeProvider>(), sp.GetService<TomYum.Storage.IStorageRouter>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TomYum.Server.SharedFiles>());
+builder.Services.AddHostedService(sp => new TomYum.Server.SharedFilesBackfill(sp.GetRequiredService<TomYum.Server.SharedFiles>(),
+    sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<TomYum.Server.SharedFilesBackfill>>(),
+    sp.GetService<TomYum.Storage.IStorageRouter>(), sp.GetService<StackExchange.Redis.IConnectionMultiplexer>()));
+
 var app = builder.Build();
+TomYum.Server.SharedFiles.Current = app.Services.GetRequiredService<TomYum.Server.SharedFiles>();
 // All sessions' outbound queues together (OnlinePlayer.TotalQueueBudget): past it, the sessions furthest behind are ended.
 if (app.Configuration.GetValue<long?>("Bancho:MaxQueuedMegabytesTotal") is > 0 and var queuedMegabytes)
     TomYum.Server.Bancho.OnlinePlayer.TotalQueueBudget = queuedMegabytes * 1024 * 1024;
@@ -553,7 +571,8 @@ if (databaseOptions.Enabled)
         if (playCounts > 0)
             app.Logger.LogInformation("osu-web play counts brought up to date for {Count} player/beatmap pair(s).", playCounts);
         // Replays: website scores copied before replays were linked.
-        var replaysMarked = await scoreMirror.MarkReplaysAsync(scoreId => ReplayFiles.Exists(app.Configuration, scoreId));
+        // Local files only: asking the object store about every score here would hold up the start.
+        var replaysMarked = await scoreMirror.MarkReplaysAsync(scoreId => File.Exists(ReplayFiles.PathFor(app.Configuration, scoreId)));
         if (replaysMarked > 0)
             app.Logger.LogInformation("Marked {Count} website score(s) as having a replay.", replaysMarked);
 

@@ -93,84 +93,45 @@ performance:
   sidecarUrl: ""
 
 # --------------------------------------------------------------------------
-# Storage: object storage for avatars, screenshots, replays, beatmaps, sets.
-# Model (ADR-0006 / memories/features/storage.md):
-#   - storage.enabled: master switch. false => ALL asset storage disabled.
+# Storage: replays, screenshots and custom beatmap sets/media in object storage too (docs: object storage).
+# Off unless enabled and a provider is configured; the server always keeps its own folders, and the store holds a
+# copy (uploaded in the background, fetched back when a file isn't on disk, e.g. on a new machine).
 #   - storage.providers: named provider instances; each has its own enabled flag.
-#   - storage.defaultProviders: write-fan-out + read source for asset types with
-#     no explicit route. First entry serves reads; all entries receive writes.
-#   - storage.routes: per-asset-type routing. Each route has:
-#       enabled  - per-asset-type on/off switch
-#       writeTo  - list of providers an upload is replicated to (one, some, or ALL)
-#       readFrom - the single provider used to serve reads (defaults to writeTo[0])
-#
-# This is the "choose where each asset lives" model: host an asset on R2 only,
-# on OVH only, on local only, on several at once, or on all of them — per asset
-# type — by editing writeTo/readFrom. No code change required.
+#   - storage.defaultProviders: where asset types without a route are written (all) and read from (the first).
+#   - storage.routes: per asset type (Replay, Screenshot, BeatmapSet, BeatmapMedia): enabled, writeTo, readFrom.
+# Keys and connection strings go in environment variables, never in this file:
+#   TOMYUM_STORAGE__PROVIDERS__<NAME>__ACCESSKEY / __SECRETKEY / __CONNECTIONSTRING
+# Turning storage on for a server that already has files uploads them once in the background.
 # --------------------------------------------------------------------------
 storage:
-  enabled: true
-  # Asset types without an explicit route below are written to all of these and
-  # read from the first. Set to a single provider for a simple single-target setup.
-  defaultProviders: ["local"]
+  enabled: false
+  defaultProviders: ["s3"]
 
   providers:
-    local:
+    # Any S3-compatible store: AWS S3, Cloudflare R2, MinIO, Backblaze B2, Wasabi, OVH (path-style requests).
+    s3:
       enabled: true
-      kind: "Local"
-      bucket: "/var/lib/tomyum/storage"      # root folder for local static files
-
-    r2:
-      enabled: false
-      kind: "CloudflareR2"
-      bucket: "tomyum-public"
-      endpoint: "https://<accountid>.r2.cloudflarestorage.com"
-      region: "auto"
-      publicBaseUrl: "https://cdn.tomyum.example"
-      # accessKey / secretKey: inject via TOMYUM_STORAGE__PROVIDERS__R2__ACCESSKEY etc.
-
-    ovh-s3:
-      enabled: false
-      kind: "OvhS3"
-      bucket: "tomyum-bulk"
-      endpoint: "https://s3.<region>.io.cloud.ovh.net"
-      region: "gra"
-
-    aws-s3:
-      enabled: false
-      kind: "AwsS3"
-      bucket: "tomyum-aws"
+      kind: "AwsS3"                            # or CloudflareR2 / OvhS3: the same provider
+      bucket: "tomyum"
+      endpoint: "https://s3.us-east-1.amazonaws.com"
+      # R2:    https://<accountid>.r2.cloudflarestorage.com  (region "auto")
+      # MinIO: http://minio:9000
+      # B2:    https://s3.<region>.backblazeb2.com
       region: "us-east-1"
+      # accessKey / secretKey: TOMYUM_STORAGE__PROVIDERS__S3__ACCESSKEY / __SECRETKEY
 
-    azure-blob:
+    azure:
       enabled: false
       kind: "AzureBlob"
-      bucket: "tomyum"                        # container name
+      bucket: "tomyum"                         # the container (create it first)
+      # Either a connection string (account key or SAS) in TOMYUM_STORAGE__PROVIDERS__AZURE__CONNECTIONSTRING,
+      # or the endpoint here with the account name/key in __ACCESSKEY / __SECRETKEY:
       endpoint: "https://<account>.blob.core.windows.net"
 
-  # Per-asset-type routing. Asset type names mirror TomYum.Storage.AssetType:
-  # Avatar, Screenshot, Replay, Beatmap, BeatmapSet, BeatmapMedia.
-  # Examples below show single-target, multi-target, and replicate-to-all.
-  routes:
-    # Served from R2 (CDN), but also replicated to OVH for durability.
-    Avatar:
-      enabled: true
-      writeTo: ["r2", "ovh-s3"]
-      readFrom: "r2"
-    # Single provider only.
-    Screenshot:
-      enabled: true
-      writeTo: ["r2"]
-    # Cold/bulk on OVH only.
-    Replay:
-      enabled: true
-      writeTo: ["ovh-s3"]
-    # Hosted on ALL configured providers; reads come from R2.
-    BeatmapSet:
-      enabled: true
-      writeTo: ["r2", "ovh-s3", "aws-s3", "azure-blob", "local"]
-      readFrom: "r2"
-    # Beatmap (.osu) and BeatmapMedia fall back to defaultProviders (local) here.
+    local:
+      enabled: false
+      kind: "Local"
+      bucket: "/var/lib/tomyum/storage"        # another folder (a mounted network disk, say)
 
 # --------------------------------------------------------------------------
 # Plugins: runtime drop-ins from the plugins/ directory (ADR-0007). Each plugin's own config lives under plugins.<id>.

@@ -6,6 +6,11 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 ## Unreleased
 
 ### Added
+- **Object storage** for replays, screenshots and custom beatmap sets and media: any S3-compatible store (AWS S3,
+  Cloudflare R2, MinIO, Backblaze B2, Wasabi, OVH) or Azure Blob Storage (a connection string, or the account name and
+  key), routed per asset type (`storage:*`, off by default). The server keeps its own folders; the store holds a copy,
+  uploaded in the background and fetched back when a file isn't on disk. Files already on a server are uploaded once
+  when it's turned on. A slow or failing store never fails a request (10 s read deadline) or stops the server.
 - The website's map leaderboards and a player's bests can be limited to plays with given mods
   (`OsuWebCommunity.GetBeatmapLeaderboardAsync` / `GetBestAsync`, `withMods`: up to 6 acronyms, all required), for
   plugins such as a Discord bot.

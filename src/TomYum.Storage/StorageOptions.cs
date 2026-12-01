@@ -51,6 +51,12 @@ public sealed class StorageProviderOptions
 
     /// <summary>Secret access key. Inject from secrets; do not commit.</summary>
     public string? SecretKey { get; set; }
+
+    /// <summary>
+    /// Azure Blob only: a storage connection string (account key or SAS), instead of <see cref="Endpoint"/> +
+    /// <see cref="AccessKey"/> (the account name) + <see cref="SecretKey"/> (the account key). Inject from secrets.
+    /// </summary>
+    public string? ConnectionString { get; set; }
 }
 
 /// <summary>
@@ -136,4 +142,10 @@ public interface IStorageRouter
     /// targeted providers succeed (callers may relax this to best-effort per policy).
     /// </summary>
     IReadOnlyList<IStorageProvider> ResolveWrite(AssetType assetType);
+
+    /// <summary>
+    /// Which store <paramref name="assetType"/> is read from, as a short text that changes when the store does (another
+    /// kind, endpoint or bucket, not only another provider name); never holds a key. "-" when it isn't stored.
+    /// </summary>
+    string StoreId(AssetType assetType) => ResolveRead(assetType)?.Name ?? "-";
 }

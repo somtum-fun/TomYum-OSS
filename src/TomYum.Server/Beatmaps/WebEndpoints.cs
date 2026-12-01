@@ -158,8 +158,9 @@ public static class WebEndpoints
             sb.AppendLine(rating.ToString("0.0#", CultureInfo.InvariantCulture));
         }
 
-        var replayDir = configuration["Replays:Path"] ?? "data/replays";
-        var replayDirFull = Path.GetFullPath(replayDir);
+        // Which plays have replays: on disk, or in the object store, asked all at once (docs/object-storage.md).
+        var withReplays = await ReplayFiles.ExistingAsync(configuration,
+            board.Select(s => s.Id).Concat(personalBest is null ? [] : [personalBest.Id]).ToArray(), cancellationToken).ConfigureAwait(false);
 
         // On relax/autopilot boards the client should display pp as the "score" column
         // (bancho.py's leaderboard_value), matching the pp-based ranking.
@@ -176,7 +177,7 @@ public static class WebEndpoints
             {
                 var pbUsername = Named(personalBest.UserId);
                 var pbRank = board.TakeWhile(s => s.Id != personalBest.Id).Count() + 1;
-                var pbHasReplay = File.Exists(Path.Combine(replayDirFull, $"{personalBest.Id}.osr"));
+                var pbHasReplay = withReplays.Contains(personalBest.Id);
                 sb.AppendLine(FormatScoreLine(personalBest, pbUsername, pbRank, pbHasReplay, showPp, formatVersion));
             }
             else
@@ -194,7 +195,7 @@ public static class WebEndpoints
                 sb.AppendLine(FormatOldestScoreLine(s, username, showPp));
                 continue;
             }
-            var hasReplay = File.Exists(Path.Combine(replayDirFull, $"{s.Id}.osr"));
+            var hasReplay = withReplays.Contains(s.Id);
             sb.AppendLine(FormatScoreLine(s, username, i + 1, hasReplay, showPp, formatVersion));
         }
 
@@ -459,14 +460,13 @@ public static class WebEndpoints
         if (score is null || (restricted.Contains(score.UserId) && score.UserId != viewerId))
             return Results.NotFound();
 
-        var replayDir = configuration["Replays:Path"] ?? "data/replays";
         // Path.GetFullPath resolves relative paths against the process working directory.
         // Results.PhysicalFile requires an absolute path; Results.File with a relative path
         // resolves against the web root (wwwroot), which is wrong for data files on disk.
-        var path = Path.GetFullPath(Path.Combine(replayDir, $"{scoreId}.osr"));
-
-        if (!File.Exists(path))
+        // On disk, or fetched from the object store (docs/object-storage.md).
+        if (await ReplayFiles.LocalAsync(configuration, scoreId, cancellationToken).ConfigureAwait(false) is not { } localPath)
             return Results.NotFound();
+        var path = Path.GetFullPath(localPath);
 
         // Results.File(string) resolves against the web root (wwwroot), not the filesystem.
         // Open a FileStream so we can use the stream overload, which serves any path.

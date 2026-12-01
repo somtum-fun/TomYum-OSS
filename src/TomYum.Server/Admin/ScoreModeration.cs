@@ -179,6 +179,7 @@ public sealed class ScoreModeration
                 var directory = _configuration["Replays:Path"] ?? "data/replays";
                 Directory.CreateDirectory(directory);
                 await File.WriteAllBytesAsync(Path.Combine(directory, $"{restored.Id}.osr"), replay, cancellationToken).ConfigureAwait(false);
+                TomYum.Server.Beatmaps.ReplayFiles.Written(_configuration, restored.Id);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -358,6 +359,7 @@ public sealed class ScoreModeration
         foreach (var id in scoreIds)
         {
             var path = Path.Combine(directory, string.Create(CultureInfo.InvariantCulture, $"{id}.osr"));
+            _ = SharedFiles.Current?.DeletedAsync(TomYum.Storage.AssetType.Replay, TomYum.Server.Beatmaps.ReplayFiles.Key(id));
             try
             {
                 File.Delete(path);

@@ -20,10 +20,7 @@ public sealed record StorageObject(
 /// local filesystem. Operators enable/disable providers and route each asset type
 /// to a provider via configuration — no caller hardcodes a provider.
 /// </summary>
-/// <remarks>
-/// See <c>memories/architecture/decisions/0006-storage-abstraction.md</c> and
-/// <c>memories/features/storage.md</c>. All members are async and cancellable.
-/// </remarks>
+/// <remarks>All members are async and cancellable.</remarks>
 public interface IStorageProvider
 {
     /// <summary>Stable identifier for this provider instance (e.g. <c>r2</c>, <c>ovh-s3</c>, <c>local</c>).</summary>

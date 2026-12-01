@@ -181,6 +181,8 @@ public sealed class ScoreRecalculation
         foreach (var id in scoreIds)
         {
             var path = TomYum.Server.Beatmaps.ReplayFiles.PathFor(_configuration, id);
+            if (SharedFiles.Current is { } shared)
+                _ = shared.DeletedAsync(TomYum.Storage.AssetType.Replay, TomYum.Server.Beatmaps.ReplayFiles.Key(id));
             try
             {
                 File.Delete(path);

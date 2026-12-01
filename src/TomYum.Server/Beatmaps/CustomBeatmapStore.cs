@@ -60,7 +60,14 @@ public sealed class CustomBeatmapStore
 
     public string OszPath(int setId) => Path.Combine(_root, "osz", Invariant(setId) + ".osz");
 
-    public bool HasSet(int setId) => File.Exists(OszPath(setId));
+    /// <summary>Whether the set is stored: on disk, or in the object store (then fetched, so <see cref="OszPath"/> opens).</summary>
+    public bool HasSet(int setId) => Here(TomYum.Storage.AssetType.BeatmapSet, OszPath(setId));
+
+    // The object store (docs/object-storage.md) keeps a set's files under custom/<the same path as on disk>.
+    private string Key(string path) => "custom/" + Path.GetRelativePath(_root, path).Replace('\\', '/');
+
+    private bool Here(TomYum.Storage.AssetType type, string path) =>
+        SharedFiles.Current is { } shared ? shared.Fetch(type, Key(path), path) : File.Exists(path);
 
     /// <summary>Stores a set's files, replacing earlier ones (covers and thumbnails are made again).</summary>
     public async Task SaveAsync(int setId, byte[] osz, (string Extension, byte[] Bytes)? background, PreviewSong? song, CancellationToken cancellationToken = default)
@@ -108,7 +115,7 @@ public sealed class CustomBeatmapStore
     public string? PreviewPath(int setId)
     {
         var path = Path.Combine(_root, "preview", Invariant(setId) + ".mp3");
-        return File.Exists(path) ? path : null;
+        return Here(TomYum.Storage.AssetType.BeatmapMedia, path) ? path : null;
     }
 
     /// <summary>
@@ -170,7 +177,8 @@ public sealed class CustomBeatmapStore
 
     /// <summary>The set's background as uploaded, or null.</summary>
     public string? BackgroundPath(int setId) =>
-        ImageExtensions.Select(e => Path.Combine(_root, "bg", Invariant(setId) + e)).FirstOrDefault(File.Exists);
+        ImageExtensions.Select(e => Path.Combine(_root, "bg", Invariant(setId) + e))
+            .FirstOrDefault(path => Here(TomYum.Storage.AssetType.BeatmapMedia, path));
 
     /// <summary>The image scaled to cover <paramref name="width"/>×<paramref name="height"/>, centred and cropped, as JPEG.</summary>
     public static byte[] Crop(SKBitmap source, int width, int height)
@@ -191,19 +199,24 @@ public sealed class CustomBeatmapStore
         return data.ToArray();
     }
 
-    private static async Task WriteAsync(string path, byte[] bytes, CancellationToken cancellationToken)
+    private async Task WriteAsync(string path, byte[] bytes, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + ".tmp";
         await File.WriteAllBytesAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
         File.Move(temporary, path, overwrite: true);
+        SharedFiles.Current?.Uploaded(TypeOf(path), Key(path), path);
     }
 
-    private static void DeleteIfExists(string path)
+    private void DeleteIfExists(string path)
     {
         if (File.Exists(path))
             File.Delete(path);
+        _ = SharedFiles.Current?.DeletedAsync(TypeOf(path), Key(path));
     }
+
+    private TomYum.Storage.AssetType TypeOf(string path) =>
+        Path.GetRelativePath(_root, path).StartsWith("osz", StringComparison.Ordinal) ? TomYum.Storage.AssetType.BeatmapSet : TomYum.Storage.AssetType.BeatmapMedia;
 
     private static string Invariant(int id) => id.ToString(CultureInfo.InvariantCulture);
 }

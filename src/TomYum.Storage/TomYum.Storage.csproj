@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    IStorageProvider + R2/S3(AWS/OVH)/Azure/Local implementations + config routing.
-    TODO: add AWSSDK.S3 + Azure.Storage.Blobs packages when providers are implemented. Stubs only for now.
+    IStorageProvider + Local, S3-compatible (R2/AWS/OVH/MinIO/B2/Wasabi; signed by hand, no SDK) and Azure Blob
+    (Azure.Storage.Blobs, MIT) providers + config routing.
   -->
   <ItemGroup>
     <ProjectReference Include="../TomYum.Domain/TomYum.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.30.2" />
   </ItemGroup>
 
 </Project>
