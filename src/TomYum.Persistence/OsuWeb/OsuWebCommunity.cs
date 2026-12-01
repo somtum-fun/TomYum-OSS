@@ -110,6 +110,23 @@ public sealed partial class OsuWebCommunity
     private const string NotRelaxOrAutopilot =
         "JSON_SEARCH(s.data, 'one', 'RX', NULL, '$.mods[*].acronym') IS NULL AND JSON_SEARCH(s.data, 'one', 'AP', NULL, '$.mods[*].acronym') IS NULL";
 
+    /// <summary>
+    /// "Only plays with all of these mods": a SQL condition (one JSON_SEARCH per acronym, as parameters from
+    /// <paramref name="firstParameter"/> on) and the values to pass. Acronyms are two capital letters or digits, at most 6;
+    /// anything else is refused. None: no condition.
+    /// </summary>
+    internal static (string Sql, object[] Values) WithModsCondition(IReadOnlyCollection<string>? mods, int firstParameter)
+    {
+        if (mods is null || mods.Count == 0)
+            return (string.Empty, []);
+        var distinct = mods.Distinct(StringComparer.Ordinal).ToList();
+        if (distinct.Count > 6 || distinct.Any(m => m is null || !System.Text.RegularExpressions.Regex.IsMatch(m, "^[A-Z0-9]{2}$")))
+            throw new ArgumentException("withMods: at most 6 acronyms of two capital letters or digits.", nameof(mods));
+        var sql = string.Concat(distinct.Select((_, i) => string.Create(CultureInfo.InvariantCulture,
+            $" AND JSON_SEARCH(s.data, 'one', {{{firstParameter + i}}}, NULL, '$.mods[*].acronym') IS NOT NULL")));
+        return (sql, distinct.Cast<object>().ToArray());
+    }
+
     /// <summary>Whether the play has Relax or Autopilot (see <see cref="NotRelaxOrAutopilot"/>).</summary>
     public static bool IsRelaxOrAutopilot(ScoreCard score)
     {
@@ -225,13 +242,21 @@ public sealed partial class OsuWebCommunity
             Math.Clamp(count, 1, 50),
             cancellationToken);
 
-    /// <summary>The player's best pp plays in <paramref name="ruleset"/> (one per map), best first.</summary>
-    public async Task<IReadOnlyList<ScoreCard>> GetBestAsync(int userId, int ruleset, int count, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The player's best pp plays in <paramref name="ruleset"/> (one per map), best first; with <c>withMods</c>,
+    /// only plays that have all of those mods (see <see cref="WithModsCondition"/>).
+    /// </summary>
+    public Task<IReadOnlyList<ScoreCard>> GetBestAsync(int userId, int ruleset, int count, CancellationToken cancellationToken) =>
+        GetBestAsync(userId, ruleset, count, null, cancellationToken);
+
+    /// <inheritdoc cref="GetBestAsync(int, int, int, CancellationToken)"/>
+    public async Task<IReadOnlyList<ScoreCard>> GetBestAsync(int userId, int ruleset, int count, IReadOnlyCollection<string>? withMods = null, CancellationToken cancellationToken = default)
     {
+        var (modsSql, modValues) = WithModsCondition(withMods, 2);
         var scores = await QueryScoresAsync(
-            "s.user_id = {0} AND s.ruleset_id = {1} AND s.passed = 1 AND s.ranked = 1 AND s.preserve = 1 AND s.pp IS NOT NULL",
+            "s.user_id = {0} AND s.ruleset_id = {1} AND s.passed = 1 AND s.ranked = 1 AND s.preserve = 1 AND s.pp IS NOT NULL" + modsSql,
             "s.pp DESC",
-            [userId, ruleset],
+            [userId, ruleset, .. modValues],
             500,
             cancellationToken).ConfigureAwait(false);
         return scores.GroupBy(s => s.BeatmapId).Select(g => g.First()).Take(Math.Clamp(count, 1, 100)).ToList();
@@ -304,12 +329,17 @@ public sealed partial class OsuWebCommunity
     /// A map's leaderboard: each player's best score by total score, as on the website (lazer's Relax and
     /// Autopilot plays are on their own boards, not this one).
     /// </summary>
-    public async Task<IReadOnlyList<ScoreCard>> GetBeatmapLeaderboardAsync(int beatmapId, int ruleset, int count, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ScoreCard>> GetBeatmapLeaderboardAsync(int beatmapId, int ruleset, int count, CancellationToken cancellationToken) =>
+        GetBeatmapLeaderboardAsync(beatmapId, ruleset, count, null, cancellationToken);
+
+    /// <inheritdoc cref="GetBeatmapLeaderboardAsync(int, int, int, CancellationToken)"/>
+    public async Task<IReadOnlyList<ScoreCard>> GetBeatmapLeaderboardAsync(int beatmapId, int ruleset, int count, IReadOnlyCollection<string>? withMods = null, CancellationToken cancellationToken = default)
     {
+        var (modsSql, modValues) = WithModsCondition(withMods, 2);
         var scores = await QueryScoresAsync(
-            $"s.beatmap_id = {{0}} AND s.ruleset_id = {{1}} AND s.passed = 1 AND s.preserve = 1 AND {Visible} AND {NotRelaxOrAutopilot}",
+            $"s.beatmap_id = {{0}} AND s.ruleset_id = {{1}} AND s.passed = 1 AND s.preserve = 1 AND {Visible} AND {NotRelaxOrAutopilot}" + modsSql,
             "s.total_score DESC, s.id",
-            [beatmapId, ruleset],
+            [beatmapId, ruleset, .. modValues],
             500,
             cancellationToken).ConfigureAwait(false);
         return scores.GroupBy(s => s.UserId).Select(g => g.First()).Take(Math.Clamp(count, 1, 50)).ToList();
