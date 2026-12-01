@@ -102,8 +102,8 @@ public sealed class BanchoLoginHandler
     /// </summary>
     /// <param name="domain">The server's public domain.</param>
     public static string VerificationNotice(string domain) =>
-        "This is a new device, so it needs confirming first.\n"
-      + $"Sign in on https://osu.{domain}/p/verify and confirm it there, then log in to the game again.";
+        "New device on your account: it needs confirming before you can log in.\n"
+      + $"Sign in on https://osu.{domain}/p/verify, confirm this device for your account, then log in to the game again.";
 
     /// <summary>
     /// What an old client that can't verify devices is told when its device needs verifying
@@ -115,10 +115,10 @@ public sealed class BanchoLoginHandler
     /// <param name="hasDevice">Whether the device was recorded (the client sent its hardware hashes).</param>
     public static string OldClientNotice(string domain, string downloadsUrl, bool hasDevice) =>
         hasDevice
-            ? "This is a new device, and this version of osu! can't confirm it by itself.\n"
-              + $"Sign in on https://osu.{domain}/p/verify to confirm it, then log in again,\n"
+            ? "New device on your account, and this version of osu! can't confirm devices by itself.\n"
+              + $"Sign in on https://osu.{domain}/p/verify to confirm this device for your account, then log in again,\n"
               + $"or get a client that can at {downloadsUrl}"
-            : "This version of osu! can't confirm a new device.\n"
+            : "New device on your account, and this version of osu! can't confirm devices.\n"
               + $"Please get a client that can at {downloadsUrl}, then log in again.";
 
     /// <summary>A device still waiting after this long gets the verification notice again (it's not repeated on every retry).</summary>
@@ -496,7 +496,7 @@ public sealed class BanchoLoginHandler
             ? await welcomes.ForAsync(user.Username, cancellationToken).ConfigureAwait(false)
             : BanchoWelcome.Format(BanchoWelcome.DefaultMessage, user.Username);
         if (HeldDevices.TryRemove((user.Id, request.ClientHashes.UninstallMd5), out _))
-            welcome = ("This device is now verified. " + welcome).TrimEnd();
+            welcome = ("Your new device is confirmed for your account. " + welcome).TrimEnd();
 
         // Auto-join the player to the auto-join channels (e.g. #osu) so they can chat immediately,
         // and advertise every channel in the login burst. CHANNEL_AUTO_JOIN tells the client to
