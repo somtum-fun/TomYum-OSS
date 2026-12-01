@@ -10,19 +10,28 @@ public sealed class MatchInviteHandler : IClientPacketHandler
 {
     public ClientPacketId PacketId => ClientPacketId.MatchInvite;
 
-    public Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
+    public async Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         var match = context.Matches.GetByUserId(context.Player.UserId);
-        if (match is null) return Task.CompletedTask;
+        if (match is null) return;
 
-        var reader   = new BanchoPacketReader(context.Payload.Span);
-        var targetId = reader.ReadInt32();
+        var targetId = new BanchoPacketReader(context.Payload.Span).ReadInt32();
         var target   = context.Registry.GetByUserId(targetId);
-        if (target is null) return Task.CompletedTask;
+        if (target is null)
+        {
+            // On another of the cluster's nodes (docs/scaling.md): a stand-in that passes the invite on.
+            if (await context.Registry.FindAsync(targetId, cancellationToken).ConfigureAwait(false) is not { Local: null } elsewhere)
+                return;
+            var registry = context.Registry;
+            target = new OnlinePlayer("cluster~invite", elsewhere.Presence)
+            {
+                Relay = bytes => registry.EnqueueToUser(targetId, bytes),
+                Build = elsewhere.Build,
+            };
+        }
 
         Send(match, context.Player, target);
-        return Task.CompletedTask;
     }
 
     /// <summary>

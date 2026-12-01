@@ -26,6 +26,9 @@ public static class BanchoExchange
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(services);
 
+        // Any round counts as the client being there, an empty poll too (IdleSessionReaper ends only those that stopped).
+        player.LastActivityUtc = DateTimeOffset.UtcNow;
+
         // A session whose queue overflowed (the client stopped reading it) is ended; the client is
         // told to reconnect, and gets everything afresh in its new login.
         if (player.QueueOverflowed)

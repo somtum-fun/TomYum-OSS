@@ -115,6 +115,8 @@ class Cluster:
         if self.front == "tunnel" and self.lb_mode != "none":
             die("[cluster] front = tunnel spreads requests itself: set lb = none")
         self.lb_hosts = [h.strip() for h in c.get("lb_hosts", "").split(",") if h.strip()]
+        if self.front == "caddy" and not self.lb_hosts:
+            die("[cluster] front = caddy: list the hosts the nodes answer in lb_hosts (see cluster.example.ini)")
         self.cf_token_file = os.path.expanduser(c.get("cloudflare_token_file", ""))
         self.cf_zone = c.get("cloudflare_zone_id", "")
         self.cf_account = c.get("cloudflare_account_id", "")
@@ -573,8 +575,9 @@ def sync_node_config(cluster, node):
     m = cluster.main
     doc, binds = node_compose(cluster, node)
     say(f"{node}: settings and {len(binds)} plugin/file folder(s) from {m}")
-    paths = " ".join(shlex.quote(b) for b in binds)
-    run(f"ssh -o BatchMode=yes {m.ssh} 'sudo tar -C / -cf - {paths} 2>/dev/null' | ssh -o BatchMode=yes {node.ssh} 'sudo tar -C / -xf -'")
+    if binds:  # tar refuses to write an empty archive, and the reading side then fails
+        paths = " ".join(shlex.quote(b) for b in binds)
+        run(f"ssh -o BatchMode=yes {m.ssh} 'sudo tar -C / -cf - {paths} 2>/dev/null' | ssh -o BatchMode=yes {node.ssh} 'sudo tar -C / -xf -'")
     run(f"ssh -o BatchMode=yes {m.ssh} 'sudo docker run --rm -v tomyum_osu-web-storage:/s:ro alpine cat /s/oauth-public.key' "
         f"| ssh -o BatchMode=yes {node.ssh} 'mkdir -p {NODE_DIR} && cat > {NODE_DIR}/oauth-public.key && chmod 644 {NODE_DIR}/oauth-public.key'")
     home = ssh(node, "echo $HOME", capture=True).strip()

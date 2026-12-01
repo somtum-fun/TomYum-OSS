@@ -58,6 +58,8 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
             context.Services.GetService<NowPlayingStore>()?.Set(context.Player.UserId, nowPlaying);
 
         ChatChannel? channel;
+        OnlinePlayer? spectatorHost = null;  // #spectator: the host here, whose spectating it is
+        int? hostElsewhere = null;           // #spectator: a host on another of the cluster's nodes
         if (target == "#multiplayer")
         {
             // The room the player is in, or the one a tournament client window follows.
@@ -79,8 +81,20 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
             var host = context.Player.SpectatingUserId is int hostId
                 ? context.Registry.GetByUserId(hostId)
                 : context.Player;
-            if (host is null) return;
-            channel = host.SpectatorChannel;
+            if (host is null)
+            {
+                // Watching someone on another node (docs/scaling.md): their node has the channel.
+                if (context.Player.SpectatingUserId is not int remoteHost || !context.Player.IsInChannel(target))
+                    return;
+                hostElsewhere = remoteHost;
+                channel = new ChatChannel(target, string.Empty, autoJoin: false);
+                channel.Join(context.Player);
+            }
+            else
+            {
+                spectatorHost = host;
+                channel = host.SpectatorChannel;
+            }
         }
         else
         {
@@ -95,6 +109,7 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         }
 
         // A locked channel (!lock): players' messages are dropped without a word, so a flood just stops; staff still talk.
+        // A #spectator elsewhere is checked by the host's node (SpectatorCluster).
         var isStaff = ChannelLocks.IsStaff(context.Player.Presence.Privileges);
         if (channel.Locked && !isStaff)
         {
@@ -138,23 +153,22 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         {
             var writer = new BanchoPacketWriter(128);
             ChatEncoder.WriteMessage(writer, message);
-            var framed = writer.ToArray();
-            foreach (var member in channel.Members)
-            {
-                if (member.UserId != context.Player.UserId)
-                {
-                    member.Enqueue(framed);
-                }
-            }
+            Send(context, channel, spectatorHost, hostElsewhere, writer.ToArray(), context.Player.UserId);
         }
 
         // !lock / !unlock from staff applies to this channel; from anyone else BanchoBot refuses it below.
         string? reply;
         if (isStaff && ChannelLocks.Parse(text) is bool lockIt)
         {
-            channel.Locked = lockIt;
-            if (context.Channels.Get(channel.Name) == channel)
+            if (hostElsewhere is int remoteHost)
+                ChannelLocks.SetSpectatorElsewhere(context.Registry, remoteHost, lockIt);
+            else if (context.Channels.Get(channel.Name) == channel)
+            {
+                ChannelLocks.SetServerChannel(context.Channels, channel, lockIt);
                 _website?.SetWebsiteModerated(channel);
+            }
+            else
+                channel.Locked = lockIt;
             reply = ChannelLocks.Reply(target, lockIt, text);
         }
         else
@@ -173,13 +187,30 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
         {
             var botWriter = new BanchoPacketWriter(128);
             ChatEncoder.WriteMessage(botWriter, new BanchoMessage(BanchoBot.Name, reply, target, BanchoBot.UserId));
-            var botFramed = botWriter.ToArray();
-            foreach (var member in channel.Members)
-            {
-                member.Enqueue(botFramed);
-            }
+            Send(context, channel, spectatorHost, hostElsewhere, botWriter.ToArray(), 0);
             _chatLog?.Record(BanchoBot.UserId, BanchoBot.Name, target, reply);
             _website?.ForwardChannelMessage(BanchoBot.UserId, target, reply);
+        }
+    }
+
+    // A channel's members, a spectating's (here or on the host's node), or the server's channel on every node.
+    private static void Send(ClientPacketContext context, ChatChannel channel, OnlinePlayer? spectatorHost, int? hostElsewhere, byte[] framed, int exceptUserId)
+    {
+        if (hostElsewhere is int remoteHost)
+        {
+            // BanchoBot's lines (exceptUserId 0) and staff's get through the host's lock.
+            var mayPostLocked = exceptUserId == 0 || ChannelLocks.IsStaff(context.Player.Presence.Privileges);
+            Spectate.SpectatorCluster.ChatElsewhere(remoteHost, exceptUserId, framed, context.Registry, mayPostLocked);
+            if (exceptUserId != context.Player.UserId)
+                context.Player.Enqueue(framed);
+        }
+        else if (spectatorHost is not null)
+        {
+            Spectate.SpectatorCluster.Chat(spectatorHost, framed, exceptUserId, context.Registry);
+        }
+        else
+        {
+            context.Channels.Broadcast(channel, framed, exceptUserId);
         }
     }
 

@@ -41,9 +41,11 @@ public sealed class SpectateFramesHandler : IClientPacketHandler
         writer.WritePacket(ServerPacketId.SpectateFrames, w => w.WriteRaw(bundle));
         var framed = writer.ToArray();
 
-        foreach (var spectatorId in spectators)
-            foreach (var session in context.Registry.SpectatingSessions(spectatorId, context.Player.UserId))
-                session.Enqueue(framed);
+        var sessions = SpectatorManager.SendToSpectators(host, framed, context.Registry); // on this node, and the others
+        // Where a player's frames went (tourney debugging; Debug level).
+        context.Services.GetService<ILoggerFactory>()?.CreateLogger<SpectateFramesHandler>().LogDebug(
+            "Frames from {Host}: {Bytes} bytes to {Sessions} session(s) of spectators [{Spectators}]",
+            host.UserId, bundle.Length, sessions, string.Join(",", spectators));
 
         // Plugins watching play (e.g. pause detection) get the raw bundle, and its action read from
         // today's layout. A copy: the packet buffer isn't the plugin's to keep.

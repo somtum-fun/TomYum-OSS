@@ -12,36 +12,48 @@ public sealed class StartSpectatingHandler : IClientPacketHandler
     public ClientPacketId PacketId => ClientPacketId.StartSpectating;
 
     /// <inheritdoc />
-    public Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
+    public async Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.Payload.Length < sizeof(int))
-            return Task.CompletedTask;
+            return;
 
         var targetId = new BanchoPacketReader(context.Payload.Span).ReadInt32();
         var spectator = context.Player;
+        var log = context.Services.GetService<ILoggerFactory>()?.CreateLogger<StartSpectatingHandler>();
+        void Debug(string result) => log?.LogDebug("Start spectating: {User} (tournament window: {Window}) -> {Target}: {Result}",
+            spectator.UserId, spectator.IsTournamentClient, targetId, result);
 
         var host = context.Registry.GetByUserId(targetId);
         if (targetId == spectator.UserId)
-            return Task.CompletedTask; // trying to spectate self
+        {
+            Debug("self");
+            return; // trying to spectate self
+        }
         if (host is null)
         {
-            // Someone not on osu!stable (a TumThai player that tomyum.stable-spectate showed as watching) can't be
-            // spectated from here.
-            spectator.Enqueue(new BanchoPacketWriter(128).WriteStringPacket(ServerPacketId.Notification,
-                "That player isn't on osu!(stable), so they can't be spectated.").ToArray());
-            return Task.CompletedTask;
+            Debug("not on this node's stable");
+            // On another of the cluster's nodes (docs/scaling.md), or unknown: someone not on osu!stable (a TumThai
+            // player that tomyum.stable-spectate showed as watching) can't be spectated from here.
+            if (!await SpectatorCluster.StartWatchingElsewhereAsync(spectator, targetId, context.Registry, cancellationToken).ConfigureAwait(false))
+                spectator.Enqueue(new BanchoPacketWriter(128).WriteStringPacket(ServerPacketId.Notification,
+                    "That player isn't on osu!(stable), so they can't be spectated.").ToArray());
+            return;
         }
 
         // A restricted player is invisible to everyone else; only staff may still watch them.
         const BanchoPrivileges Staff = BanchoPrivileges.Moderator | BanchoPrivileges.Developer | BanchoPrivileges.Owner;
         if (!PlayerRegistry.IsVisibleTo(host, spectator.UserId) && (spectator.Presence.Privileges & Staff) == 0)
-            return Task.CompletedTask;
+        {
+            Debug("hidden (restricted)");
+            return;
+        }
 
         if (spectator.SpectatingUserId == targetId)
         {
             SpectatorManager.Reannounce(host, spectator, context.Registry);
-            return Task.CompletedTask;
+            Debug("already watching: announced again");
+            return;
         }
 
         if (spectator.SpectatingUserId is int previousHostId)
@@ -50,10 +62,10 @@ public sealed class StartSpectatingHandler : IClientPacketHandler
             if (previousHost is not null)
                 SpectatorManager.Detach(previousHost, spectator, context.Registry);
             else
-                spectator.SpectatingUserId = null;
+                SpectatorCluster.StopWatchingElsewhere(spectator, previousHostId, context.Registry);
         }
 
         SpectatorManager.Attach(host, spectator, context.Registry);
-        return Task.CompletedTask;
+        Debug("attached");
     }
 }

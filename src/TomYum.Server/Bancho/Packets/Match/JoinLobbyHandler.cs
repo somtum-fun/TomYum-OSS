@@ -10,7 +10,7 @@ public sealed class JoinLobbyHandler : IClientPacketHandler
 {
     public ClientPacketId PacketId => ClientPacketId.JoinLobby;
 
-    public Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
+    public async Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -18,7 +18,7 @@ public sealed class JoinLobbyHandler : IClientPacketHandler
         if (context.Player.IsRestricted)
         {
             context.Response.WriteStringPacket(ServerPacketId.Notification, ModerationPackets.NoMultiplayer);
-            return Task.CompletedTask;
+            return;
         }
 
         context.Player.InLobby = true;
@@ -29,6 +29,9 @@ public sealed class JoinLobbyHandler : IClientPacketHandler
             context.Response.WriteRaw(bytes);
         }
 
-        return Task.CompletedTask;
+        // Rooms on the cluster's other nodes (docs/scaling.md).
+        if (context.Services.GetService<MatchCluster>() is { Enabled: true } rooms)
+            foreach (var bytes in await rooms.RemoteLobbyAsync(cancellationToken).ConfigureAwait(false))
+                context.Response.WriteRaw(bytes);
     }
 }

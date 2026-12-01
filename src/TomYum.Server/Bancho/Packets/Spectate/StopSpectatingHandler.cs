@@ -23,7 +23,7 @@ public sealed class StopSpectatingHandler : IClientPacketHandler
         if (host is not null)
             SpectatorManager.Detach(host, spectator, context.Registry);
         else
-            spectator.SpectatingUserId = null; // host already gone
+            SpectatorCluster.StopWatchingElsewhere(spectator, hostId, context.Registry); // on another node, or gone
 
         return Task.CompletedTask;
     }

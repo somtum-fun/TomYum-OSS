@@ -16,23 +16,27 @@ public sealed class UserStatsRequestHandler : IClientPacketHandler
     public ClientPacketId PacketId => ClientPacketId.UserStatsRequest;
 
     /// <inheritdoc />
-    public Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
+    public async Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         var reader = new BanchoPacketReader(context.Payload.Span);
         // Each player once, and no more than a client's user list could ask for.
-        var ids = reader.ReadInt32List().Distinct().Take(MaxIds);
+        var ids = reader.ReadInt32List().Distinct().Take(MaxIds).ToArray();
 
+        var elsewhere = new List<int>();
         foreach (var id in ids)
         {
             var target = context.Registry.GetByUserId(id);
-            if (target is not null && PlayerRegistry.IsVisibleTo(target, context.Player.UserId))
-            {
+            if (target is null)
+                elsewhere.Add(id);
+            else if (PlayerRegistry.IsVisibleTo(target, context.Player.UserId))
                 LoginResponseBuilder.WriteStats(context.Response, target.Presence);
-            }
         }
 
-        return Task.CompletedTask;
+        // Players on the cluster's other nodes (docs/scaling.md); none when this node is alone.
+        foreach (var (_, entry) in await context.Registry.RemoteAsync(elsewhere, cancellationToken).ConfigureAwait(false))
+            if (!entry.Restricted)
+                LoginResponseBuilder.WriteStats(context.Response, entry.Presence);
     }
 }

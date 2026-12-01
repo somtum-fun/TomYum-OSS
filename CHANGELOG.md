@@ -16,6 +16,15 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 - `deploy/k8s` starts as shipped: the example storage provider (no bucket) stopped the server at startup; shared files
   are now a commented S3 example, the website's accounts a commented line. A startup probe gives the first start
   (database migrations) up to 5 minutes; nodes prefer one per machine; a commented LoadBalancer for IRC.
+- Cluster mode: players on different nodes now reach each other everywhere, not only in private messages: channel
+  messages, spectating (frames, joins and leaves, #spectator chat), multiplayer rooms (lobby, invites, host moves,
+  room packets), and presence/stats requests. Before, 1.3.0 had the cluster plumbing but the game's handlers didn't
+  use it. `deploy/cluster-test` passes again (20/20 channel, 3/3/3/3 spectating, 0 lost PMs).
+- Every poll counts as a session's activity, an empty one too: a client that polled without packets for a minute was
+  ended as idle.
+- `deploy/cluster`: a cluster without plugin or file folders syncs a node's settings again (tar refused an empty
+  archive); `front = caddy` without `lb_hosts` stops with a message instead of writing a broken Caddyfile.
+- Tests: the osu-web schema has `tomyum_account_flags.banned_at`, so logins against it work (and the cluster test).
 
 ## 1.3.0 (2026-12-01)
 

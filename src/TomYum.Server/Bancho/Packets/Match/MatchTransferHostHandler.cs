@@ -30,8 +30,8 @@ public sealed class MatchTransferHostHandler : IClientPacketHandler
         }
 
         match.History?.HostChanged(match, newHostId);
-        var newHost = context.Registry.GetByUserId(newHostId);
-        newHost?.Enqueue(new BanchoPacketWriter(16)
+        // The new host, here or on another of the cluster's nodes.
+        context.Registry.EnqueueToUser(newHostId, new BanchoPacketWriter(16)
             .WritePacket(ServerPacketId.MatchTransferHost, null)
             .ToArray());
 

@@ -102,6 +102,7 @@ public sealed class BanchoPacketDispatcher
             }
 
             var payload = body.Slice(payloadStart, (int)payloadLength);
+            var packet = body.Slice(offset, PacketHeader.Size + (int)payloadLength);
             var packetOffset = offset;
             offset = payloadStart + (int)payloadLength;
 
@@ -115,6 +116,10 @@ public sealed class BanchoPacketDispatcher
                 if (_enforceBudgets)
                     continue;
             }
+
+            // A room on another of the cluster's nodes (docs/scaling.md): its packets are handled there.
+            if (services.GetService<MatchCluster>() is { Enabled: true } rooms && rooms.TryForward(player, id, payload, packet, registry, matches))
+                continue;
 
             if (_handlers.TryGetValue(id, out var handler))
             {

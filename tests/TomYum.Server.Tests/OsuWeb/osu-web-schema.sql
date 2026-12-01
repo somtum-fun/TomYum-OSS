@@ -1035,6 +1035,7 @@ CREATE TABLE tomyum_account_flags (
   user_id int unsigned NOT NULL,
   locked_at datetime NULL,
   whitelisted_at datetime NULL,
+  banned_at datetime NULL,
   PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
