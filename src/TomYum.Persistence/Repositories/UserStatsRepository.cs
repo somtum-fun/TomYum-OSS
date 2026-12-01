@@ -30,7 +30,17 @@ public sealed class UserStatsRepository : IUserStatsRepository
 
         var stats = new UserStats { UserId = userId, Mode = mode };
         _db.UserStats.Add(stats);
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is MySqlConnector.MySqlException { ErrorCode: MySqlConnector.MySqlErrorCode.DuplicateKeyEntry })
+        {
+            // Another request (the player's other first score in this mode) made the row a moment ago: use that one.
+            _db.Entry(stats).State = EntityState.Detached;
+            return await GetAsync(userId, mode, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"user_stats ({userId}, {mode}) vanished after a duplicate insert.", ex);
+        }
         _db.Entry(stats).State = EntityState.Detached;
         return stats;
     }
