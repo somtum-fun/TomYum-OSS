@@ -28,6 +28,16 @@ public sealed class UserStatsRepository : IUserStatsRepository
             return existing;
         }
 
+        // MySQL: the player's first scores in a mode at once make the row once, without a failed statement in the log.
+        if (_db.Database.ProviderName?.Contains("MySql", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT IGNORE INTO user_stats (UserId, Mode, Accuracy, GlobalRank, PlayCount, Pp, RankedScore, TotalScore) VALUES ({userId}, {mode}, 0, 0, 0, 0, 0, 0)",
+                cancellationToken).ConfigureAwait(false);
+            return await GetAsync(userId, mode, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"user_stats ({userId}, {mode}) wasn't made.");
+        }
+
         var stats = new UserStats { UserId = userId, Mode = mode };
         _db.UserStats.Add(stats);
         try

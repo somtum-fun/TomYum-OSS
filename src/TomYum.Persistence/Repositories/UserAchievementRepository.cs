@@ -31,6 +31,15 @@ public sealed class UserAchievementRepository : IUserAchievementRepository
             return false;
         }
 
+        // MySQL: a concurrent award of the same medal (two of the player's scores at once) is simply not added again,
+        // without a failed statement in the log.
+        if (_db.Database.ProviderName?.Contains("MySql", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT IGNORE INTO user_achievements (UserId, AchievementId, UnlockedAt) VALUES ({userId}, {achievementId}, {unlockedAt})",
+                cancellationToken).ConfigureAwait(false) > 0;
+        }
+
         _db.UserAchievements.Add(new UserAchievement
         {
             UserId = userId,
