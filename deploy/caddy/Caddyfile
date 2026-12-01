@@ -50,11 +50,12 @@ osu.example.com {
   # osu!stable in-game registration. osu-web also serves POST /users, so match the client's
   # User-Agent; TomYum owns account creation until persistence moves to osu-web's tables.
   # lazer sends the same User-Agent, but asks for JSON: its sign-up is the website's.
+  # Every game sign-up (UA "osu!") goes to TomYum: it tells stable's form (its "check" field) from lazer's
+  # and passes lazer's on to osu-web. Headers like Accept differ between builds, so they don't decide.
   @stable_register {
     method POST
     path /users
     header User-Agent osu!
-    not header Accept application/json
   }
 
   handle @tomyum {

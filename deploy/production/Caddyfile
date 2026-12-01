@@ -192,11 +192,12 @@ http://osu.{$DOMAIN} {
 	}
 	# lazer sends the same User-Agent, and its sign-up is the website's. Newer stable builds ask for JSON
 	# too, so tell them apart by lazer's X-Api-Version header, which stable never sends.
+	# Every game sign-up (UA "osu!") goes to TomYum: it tells stable's form (its "check" field) from lazer's
+	# and passes lazer's on to osu-web. Headers like Accept differ between builds, so they don't decide.
 	@stable_register {
 		method POST
 		path /users
 		header User-Agent osu!
-		not header X-Api-Version *
 	}
 	handle @stable_register {
 		import tomyum

@@ -44,6 +44,9 @@ public static class RegistrationEndpoints
         // Buffered so lazer's request can be passed on to osu-web byte for byte after reading it.
         context.Request.EnableBuffering();
         var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+        // Which fields a client sends (never their values): what tells a new build's sign-up apart.
+        logger.LogInformation("Game sign-up: fields {Fields}, Accept {Accept}; {Path}.", string.Join(",", form.Keys.Order(StringComparer.Ordinal)),
+            context.Request.Headers.Accept.ToString(), form.ContainsKey("check") ? "stable's (here)" : "lazer's (to osu-web)");
         if (!form.ContainsKey("check") &&
             context.RequestServices.GetService<OsuWebInteropOptions>() is { InteropUrl: { Length: > 0 } osuWebUrl })
         {
