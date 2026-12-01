@@ -3,6 +3,27 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
+## 1.3.0 (2026-12-01)
+
+### Added
+- **Cluster mode: several TomYum nodes behind one address** (`Cluster:Enabled`, `Cluster:NodeId`, `Cluster:InternalUrl`;
+  off by default, needs Redis). Each player's session lives on one node; Redis carries who's online where and a message
+  bus between nodes. Across nodes: logins (one session per account), the user list and presence, PMs, channel chat
+  (and IRC's NAMES/LIST), spectating, multiplayer rooms (lobby, joins, tournament clients, `!mp`), staff actions and
+  disconnects, maintenance, map status overrides, custom medals, per-player limits, staff-uploaded images, score
+  submission (passed on to the player's node), and the website's online list. A poll that lands on the wrong node is
+  forwarded to its session's node; jobs that write shared tables run on one node, the leader, chosen through Redis
+  and replaced within 30 s if it dies. Each player has a home node for their login. `/_admin/cluster` lists the nodes
+  (machine, load, plugins, version, latency). docs/scaling.md has the design and the measured capacity; docs/scale-up.md
+  says what to add when.
+- `deploy/cluster/tomyum-cluster`: runs TomYum on several VMs on any cloud with one script over ssh (WireGuard mesh,
+  the main node's stack, extra TomYum nodes, a workers node for search and the score queues, rolling deploys,
+  Cloudflare DNS or a load balancer or a tunnel in front).
+- `deploy/cluster-test`: two nodes, MySQL, Redis and a round-robin balancer on one machine, with a stable-client load
+  test (`bancho_load.py`).
+- `deploy/k8s`: TomYum as a StatefulSet of N cluster nodes (each pod's name is its node id) with a headless Service
+  for forwarding between them; `deploy/k3s/README.md` updated.
+
 ## 1.2.0 (2026-12-01)
 
 ### Added

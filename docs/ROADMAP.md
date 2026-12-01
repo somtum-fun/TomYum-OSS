@@ -50,6 +50,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
 - `1.0.0` (2026-12-01): the first stable release ([CHANGELOG.md](../CHANGELOG.md)). Tournament referees, limits under
   load and abuse, score submission about 3x faster under load (global ranks batched), sturdier background jobs. SemVer
   from here on.
+- `1.3.0` (2026-12-01): cluster mode (several TomYum nodes behind one address, through Redis), the VM cluster tool,
+  a two-node test kit, and Kubernetes manifests for N nodes.
 - `1.2.0` (2026-12-01): plugins can end a stable session (and refuse that build for an hour) and see each player's
   client; plugin routes know lazer players; sign-up routing and new-device wording fixes.
 - `1.1.0` (2026-12-01): object storage (S3-compatible and Azure Blob), custom medals, an update check against GitHub
@@ -63,9 +65,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
   - [ ] Split the stack: MySQL and Redis on their own or managed; Elasticsearch, the score indexer and
         the pp sidecar on a workers VM.
   - [ ] Copies of what's stateless (osu-web, pp sidecar, workers) behind a load balancer.
-  - [ ] Bancho on many nodes: online state, channels, matches, spectating and packet queues in Redis
-        (ADR-0003); background jobs on one node (a Redis lock).
-  - [ ] ⏸ Kubernetes, after the above (`deploy/k8s` is a start).
+  - [x] Bancho on many nodes (1.3.0, cluster mode): online state, channels, matches and spectating across nodes
+        through Redis; background jobs on one node (a Redis lock); `deploy/cluster` for VMs (docs/scaling.md).
+  - [x] Kubernetes: `deploy/k8s` runs N TomYum nodes (1.3.0; TomYum only, the rest of the stack is yours to add).
 - [x] Object storage for replays, screenshots and custom beatmaps: S3-compatible stores (AWS S3, R2, MinIO, B2,
       Wasabi, OVH) and Azure Blob, routed per asset type (docs: object storage).
 - [x] Custom medals: players ask, the Medal Team approves, bancho.py's rule language (docs: custom medals).
