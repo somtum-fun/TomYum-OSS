@@ -3,9 +3,13 @@
 TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions before 0.9.0 are summarised in
 [docs/ROADMAP.md](docs/ROADMAP.md#versions).
 
-## Unreleased
+## 1.1.0 (2026-12-01)
 
 ### Added
+- **Update check**: once a day TomYum asks GitHub for its latest release (`Updates:Check`, on by default;
+  `Updates:IntervalHours` 24; `Updates:Repository`). A newer one shows as a warning in the log, a banner on the
+  website's admin panel and `UpdateAvailableEvent` for plugins, once per release; security releases are flagged. Only
+  GitHub is contacted, and nothing about the server is sent.
 - **Custom medals**: players ask for a medal on the website (name, description, hint, category, icon) with an unlock
   rule in bancho.py's condition language (`score.acc`, `score.mods`, `score.bmap.diff`, …); once the Medal Team approves
   it, the game awards it to stable plays at submission and to lazer plays when they're processed, with the in-game
