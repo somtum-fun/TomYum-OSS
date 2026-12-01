@@ -7,7 +7,8 @@
 # docs/scaling.md). Coordination goes through Redis, which cluster mode requires. MySQL and Redis are yours to provide
 # (managed, or your own deployments); keep them in the same region as the pods.
 #
-# Apply order: namespace → config/secret → redis → mysql → server → services.
+# Apply it after your MySQL and Redis exist (TOMYUM_Database__Host and TOMYUM_Redis__Configuration point at them):
+# one `kubectl apply -f` creates the namespace, settings, nodes and services.
 # A Helm chart should replace these literals with values; left as raw YAML for clarity.
 ---
 apiVersion: v1

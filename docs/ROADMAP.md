@@ -71,7 +71,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
 - [x] Object storage for replays, screenshots and custom beatmaps: S3-compatible stores (AWS S3, R2, MinIO, B2,
       Wasabi, OVH) and Azure Blob, routed per asset type (docs: object storage).
 - [x] Custom medals: players ask, the Medal Team approves, bancho.py's rule language (docs: custom medals).
-- [ ] The remaining plugin events (`ScoreSubmitting` veto, `ChatMessage`).
+- [x] The remaining plugin events (`ScoreSubmitting` with a veto, `ChatMessage`).
 - [ ] Server-specific behaviour behind plugins or settings (welcome texts, store, maintenance texts,
       ticket categories, the Relax/Autopilot pp source, custom medals); no server names or addresses in
       code, docs or defaults.
