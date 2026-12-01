@@ -60,6 +60,9 @@ public sealed class OnlinePlayer
     /// <summary>The server is ending the session (replaced, reaped, connection closed): its LOGOUT is never ignored.</summary>
     public bool EndedByServer { get; set; }
 
+    /// <summary>Why the server ended the session (<see cref="TomYum.Plugins.Abstractions.PlayerLogoutEvent.Reason"/>); null for the client's own logout.</summary>
+    public string? EndReason { get; set; }
+
     /// <summary>
     /// Queues a RESTART (osu! reconnects after <paramref name="delayMs"/>), after an optional notice, and marks
     /// the session so the login that follows replaces it rather than being refused as "already logged in".

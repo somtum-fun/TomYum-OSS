@@ -6,6 +6,8 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 ## Unreleased
 
 ### Added
+- Plugins: `PlayerLogoutEvent` when an osu!stable or IRC session ends, once, with why (`logout`, `timeout`,
+  `kicked` or `relog`). Every way the server ends a session passes its reason.
 - `deploy/cluster`: a new VM joins the cluster with one script (`join.sh join <token>`, the token from
   `tomyum-join token` on the main node: one use, 2 hours by default); a joined node can drain, rejoin or leave
   itself, and a drained node doesn't serve again after a reboot. The join key only runs `tomyum-join`'s fixed actions.

@@ -627,7 +627,7 @@ public sealed class BanchoLoginHandler
     {
         if (_services?.GetService<Packets.BanchoPacketDispatcher>() is null)
             return;
-        await SessionEnd.LogOutAsync(player, _services, _logger).ConfigureAwait(false);
+        await SessionEnd.LogOutAsync(player, _services, _logger, "relog").ConfigureAwait(false);
     }
 
     /// <summary>The question a node asks the node a player is online on, when they log in on the asking one.</summary>

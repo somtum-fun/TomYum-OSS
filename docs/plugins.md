@@ -77,6 +77,7 @@ All implement `IPluginEvent`; `ScoreSubmitting` also implements `IVetoableEvent`
 to reject the score, or `Veto(reason, playerMessage)` to also tell the player why, as an in-game notification):
 
 - `PlayerLoginEvent` — a player logged in.
+- `PlayerLogoutEvent` — an osu!stable or IRC session ended, once, with `Reason`: `logout` (the client logged out), `timeout` (it stopped polling, its connection dropped, or it fell too far behind), `kicked` (ended by the server: a plugin, staff) or `relog` (replaced by a new login of the same account).
 - `PlayerLoginRefusedEvent` — an osu!stable login was refused (`Held` when it's only for now: maintenance, or a device to verify).
 - `ChatMessageEvent` — a player sent a message.
 - `ActionChangedEvent` — a player's status changed (idle/playing/…, with map + mods). `ClientVersion` is the client's

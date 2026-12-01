@@ -71,5 +71,20 @@ public sealed class LogoutHandler : IClientPacketHandler
         var writer = new BanchoPacketWriter(16);
         writer.WriteInt32Packet(ServerPacketId.UserLogout, context.Player.UserId);
         context.Registry.EnqueueToAll(writer.ToArray(), exceptUserId: context.Player.UserId);
+
+        // Plugins hear it once, with why (e.g. to drop what they kept for the player's session).
+        if (context.Services.GetService<TomYum.Plugins.Abstractions.IEventBus>() is { } events)
+        {
+            var reason = context.Player.EndedByServer ? context.Player.EndReason ?? "kicked" : "logout";
+            try
+            {
+                await events.PublishAsync(new TomYum.Plugins.Abstractions.PlayerLogoutEvent(
+                    context.Player.UserId, context.Player.Presence.Username, reason), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                context.Services.GetService<ILogger<LogoutHandler>>()?.LogWarning(ex, "A plugin failed on {UserId}'s logout.", context.Player.UserId);
+            }
+        }
     }
 }

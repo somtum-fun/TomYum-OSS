@@ -14,13 +14,18 @@ public static class SessionEnd
         new BanchoPacketWriter(16).WritePacket((ServerPacketId)ClientPacketId.Logout, w => w.WriteInt32(0)).ToArray();
 
     /// <summary>Logs <paramref name="player"/> out; does nothing when the session is already gone. Never throws.</summary>
-    public static async Task LogOutAsync(OnlinePlayer player, IServiceProvider services, ILogger logger)
+    /// <param name="player">The session to end.</param>
+    /// <param name="services">The server's services.</param>
+    /// <param name="logger">Where a failure is logged.</param>
+    /// <param name="reason">Why (<see cref="TomYum.Plugins.Abstractions.PlayerLogoutEvent.Reason"/>): <c>kicked</c>, <c>timeout</c> or <c>relog</c>.</param>
+    public static async Task LogOutAsync(OnlinePlayer player, IServiceProvider services, ILogger logger, string reason = "kicked")
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(logger);
 
         player.EndedByServer = true;
+        player.EndReason ??= reason;
         try
         {
             using var scope = services.CreateScope();

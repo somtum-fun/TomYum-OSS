@@ -196,7 +196,7 @@ public sealed class IrcSession : IDisposable
         if (_players.GetByUserId(user.Id) is { IsIrc: true } previous)
         {
             // A new IRC login replaces the old one: logged out properly, so it leaves its channels too.
-            await SessionEnd.LogOutAsync(previous, scope.ServiceProvider, _logger).ConfigureAwait(false);
+            await SessionEnd.LogOutAsync(previous, scope.ServiceProvider, _logger, "relog").ConfigureAwait(false);
         }
 
         _nick = IrcLine.Nick(user.Username);

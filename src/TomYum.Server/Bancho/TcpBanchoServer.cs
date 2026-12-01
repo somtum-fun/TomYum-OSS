@@ -374,7 +374,7 @@ internal sealed class TcpBanchoSession : IDisposable
     private async Task LogoutAsync(string token)
     {
         if (_services.GetRequiredService<PlayerRegistry>().GetByToken(token) is { } player)
-            await SessionEnd.LogOutAsync(player, _services, _logger).ConfigureAwait(false);
+            await SessionEnd.LogOutAsync(player, _services, _logger, "timeout").ConfigureAwait(false);
     }
 
     public void Dispose()

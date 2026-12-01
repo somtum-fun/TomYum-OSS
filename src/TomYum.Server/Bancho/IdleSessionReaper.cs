@@ -39,7 +39,7 @@ public sealed class IdleSessionReaper : BackgroundService
                 _logger.LogInformation("{Username} (id {UserId}) stopped polling; logged out.", player.Presence.Username, player.UserId);
                 try
                 {
-                    await SessionEnd.LogOutAsync(player, _services, _logger).ConfigureAwait(false);
+                    await SessionEnd.LogOutAsync(player, _services, _logger, "timeout").ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {

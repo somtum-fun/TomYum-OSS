@@ -54,6 +54,18 @@ public abstract class VetoableEvent : IVetoableEvent
 public sealed record PlayerLoginEvent(long UserId, string Username, string CountryIso) : IPluginEvent;
 
 /// <summary>
+/// An osu!(stable) or IRC session ended (published once, after it's gone from the online list).
+/// </summary>
+/// <param name="UserId">The player's user id.</param>
+/// <param name="Username">The player's display name.</param>
+/// <param name="Reason">
+/// <c>logout</c> (the client logged out), <c>timeout</c> (it stopped polling, its connection dropped, or it fell too
+/// far behind), <c>kicked</c> (ended by the server: a plugin, staff), or <c>relog</c> (replaced by a new login of the
+/// same account).
+/// </param>
+public sealed record PlayerLogoutEvent(long UserId, string Username, string Reason) : IPluginEvent;
+
+/// <summary>
 /// Raised when an osu!stable login is refused: unknown user, wrong password, a locked, deleted or bot
 /// account, and so on. <see cref="Held"/> is true when it's refused only for now (maintenance, or a
 /// new device the player has to verify first). A successful login raises <see cref="PlayerLoginEvent"/>.

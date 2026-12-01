@@ -98,7 +98,7 @@ public sealed class BanchoClusterLink : BackgroundService
         if (!BanchoLoginHandler.MayReplace(online, question.Text ?? string.Empty, _time.GetUtcNow()))
             return question with { Flag = false };
         _logger.LogInformation("Cluster: user {UserId} logged in on {Node}; their session here is logged out.", question.UserId, question.FromNode);
-        await SessionEnd.LogOutAsync(online, _services, _logger).ConfigureAwait(false);
+        await SessionEnd.LogOutAsync(online, _services, _logger, "relog").ConfigureAwait(false);
         return question with { Flag = true };
     }
 
