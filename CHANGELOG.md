@@ -21,6 +21,18 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 
 ### Changed
 - The score sanity pp line (`Scores:Sanity`) is off unless switched on.
+- The production compose: the Pla-ra service (custom rulesets' stars and pp), our build of ppy's notification server
+  (`tomyum/osu-notification-server:b0271b7-jwt`: ppy's `:latest` is Node 18 and `:master` breaks lazer's sockets;
+  `setup.sh` builds it from osu-web-tomyum's `docker/notification-server/build.sh`), and the score indexer pinned by
+  digest.
+- The watchdog has no built-in Discord recipient: set `WATCHDOG_DISCORD_USER` (in `.env` or the environment); unset,
+  the checks run and nothing is sent.
+
+### Fixed
+- A player's first scores in a mode arriving together no longer fail (HTTP 500) on their stats row, and a medal two
+  scores earn at once no longer loses that score's other new medals.
+- Running without a database (`DB=off scripts/dev-server.sh`) starts again; `scripts/dev-server.sh` is executable.
+- The sample `config/tomyum.yaml.example` matches the settings the server reads.
 
 ## 1.0.0 (2026-12-01)
 
