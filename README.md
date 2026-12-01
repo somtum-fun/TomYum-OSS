@@ -2,8 +2,8 @@
 
 ![TomYum-OSS: an osu! server written in C#, for lazer, stable and many client versions](docs/assets/banner.png)
 
-An extensible, horizontally scalable [osu!](https://osu.ppy.sh) bancho server written in
-C# / .NET 10, supporting **both** the osu!stable and osu!lazer clients.
+An extensible [osu!](https://osu.ppy.sh) bancho server written in C# / .NET 10, supporting **both** the
+osu!stable and osu!lazer clients, from 2008's builds to today's.
 
 ## Technologies
 
@@ -16,8 +16,8 @@ C# / .NET 10, supporting **both** the osu!stable and osu!lazer clients.
 ## Progress
 
 > Status: **used in production** (osu!stable, osu!lazer and the website on one account system).
-> Version `0.9.0`, the last series before `1.0.0` (`0.5.0` was the first stable release). Docs:
-> [docs.somtum.fun](https://docs.somtum.fun). What changed is in [CHANGELOG.md](CHANGELOG.md); what's left, in
+> Version **`1.0.0`** (2026-12-01); [Semantic Versioning](https://semver.org) from here on. Docs:
+> [docs.somtum.fun](https://docs.somtum.fun). What changed is in [CHANGELOG.md](CHANGELOG.md); what's next, in
 > [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Supported rulesets
@@ -57,6 +57,8 @@ server and in the game. Staff can rank a ruleset by **ranked score** instead, pe
 * Chat: channels, PMs, away messages, friends-only PMs, friends shared with lazer and the website
 * BanchoBot with `!`-commands, and an IRC server (port 6667) for IRC clients and bots
 * Multiplayer: lobby, rooms, the full match lifecycle, `!mp` commands, the tournament client
+* Tournament referees: `!mp make` rooms run from their `#mp_<id>` channel (in game or over IRC) with osu!'s
+  referee commands, without taking a slot
 * Spectating (stable, and lazer through [osu-server-spectator](https://github.com/ppy/osu-server-spectator))
 * osu!lazer: multiplayer, playlists, the daily challenge and Ranked Play (matchmaking)
 * Server website: [osu-web](https://github.com/ppy/osu-web) with TomYum's changes ([osu-web-tomyum](https://github.com/somtum-fun/osu-web-tomyum))
@@ -72,6 +74,8 @@ server and in the game. Staff can rank a ruleset by **ranked score** instead, pe
 * Seasonal backgrounds, uploaded from the admin panel
 * Moderation: restrictions, silences, a chat log, score removal and staff panels on the website
 * Anti-cheat hooks: hardware/client hash checks and alt detection; replay checks can be added as a plugin
+* Bad scores refused: counts or combo no map has, scores past stable's range, impossible mod/mode mixes; pp is
+  never NaN, infinite or negative
 * Plugins: compiled `.dll` or loose `.cs`, with events, commands and HTTP routes
 
 ## Additional features
@@ -80,14 +84,18 @@ server and in the game. Staff can rank a ruleset by **ranked score** instead, pe
 * pp reworks from the admin panel, and an updater that keeps the pp libraries current
 * Metrics for Prometheus (the `tomyum-metrics` plugin) and a watchdog that sends alerts by Discord DM
 * Redis for caching and shared state
+* Limits under load and abuse: per-session packet budgets, a memory budget for outbound queues, connections per
+  address (bancho TCP and IRC), rate limits on open web endpoints
+* Score submission that holds up under load (about 3x the scores a second of 0.9.0 in a load test), and background
+  jobs that survive faults and Redis timeouts
 * Docker Compose, k8s and k3s deployment, with Caddy in front
 * Database migrations (EF Core)
 * Nightly database backups
 * A changelog made from the repositories' history on every deploy
 * Email (sign-up verification)
 
-**Not done yet** (see the [roadmap](docs/ROADMAP.md)): custom medals, several TomYum instances behind one address,
-and object storage.
+**Not in TomYum-OSS yet** (see the [roadmap](docs/ROADMAP.md)): several TomYum instances behind one address, object
+storage (S3/R2) for replays and files, and custom medals.
 
 ## Building
 
