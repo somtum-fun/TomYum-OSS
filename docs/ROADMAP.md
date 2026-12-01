@@ -62,8 +62,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
   - [ ] Bancho on many nodes: online state, channels, matches, spectating and packet queues in Redis
         (ADR-0003); background jobs on one node (a Redis lock).
   - [ ] ⏸ Kubernetes, after the above (`deploy/k8s` is a start).
-- [ ] Object storage (S3 / R2 / Spaces / B2, ADR-0006) for replays, maps, screenshots and the `.osu`
-      cache; `TomYum.Storage` has the interfaces only.
+- [x] Object storage for replays, screenshots and custom beatmaps: S3-compatible stores (AWS S3, R2, MinIO, B2,
+      Wasabi, OVH) and Azure Blob, routed per asset type (docs: object storage).
+- [x] Custom medals: players ask, the Medal Team approves, bancho.py's rule language (docs: custom medals).
 - [ ] The remaining plugin events (`ScoreSubmitting` veto, `ChatMessage`).
 - [ ] Server-specific behaviour behind plugins or settings (welcome texts, store, maintenance texts,
       ticket categories, the Relax/Autopilot pp source, custom medals); no server names or addresses in

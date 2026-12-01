@@ -94,8 +94,7 @@ server and in the game. Staff can rank a ruleset by **ranked score** instead, pe
 * A changelog made from the repositories' history on every deploy
 * Email (sign-up verification)
 
-**Not in TomYum-OSS yet** (see the [roadmap](docs/ROADMAP.md)): several TomYum instances behind one address, object
-storage (S3/R2) for replays and files, and custom medals.
+**Not in TomYum-OSS yet** (see the [roadmap](docs/ROADMAP.md)): several TomYum instances behind one address.
 
 ## Building
 
