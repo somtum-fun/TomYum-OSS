@@ -11,7 +11,10 @@ TomYum image (docker), e.g. this repo's build machine. See README.md next to it.
   tomyum-cluster mesh                   set up (or refresh) the WireGuard mesh on every node
   tomyum-cluster main                   (re)configure the main node for the cluster and restart what changed
   tomyum-cluster add NODE               set up a new VM listed in the config and put it behind Cloudflare
-  tomyum-cluster deploy [NODE...]       ship the TomYum image and restart nodes one at a time
+  tomyum-cluster deploy [NODE...]       ship the TomYum image and restart nodes one at a time (--image TAG: another one)
+  tomyum-cluster images SERVICE[=IMAGE]...  ship any other service's image to the node that runs it and restart it
+                                        (score-processor, circleguard, osu-web, pp-sidecar, plara, ...; --pull: from its registry)
+  tomyum-cluster rework LIBRARY FROM TO --actor ID   start a pp rework after a pp library update (vanilla, akatsuki)
   tomyum-cluster route                  rewrite every front's routing (after adding or removing nodes)
   tomyum-cluster lb                     point Cloudflare at the fronts (DNS round robin, or a Cloudflare Load Balancer)
   tomyum-cluster remove NODE            take a node out of Cloudflare and the routing, then stop it
@@ -640,6 +643,8 @@ def cmd_remove(cluster, args):
 
 
 def cmd_deploy(cluster, args):
+    if getattr(args, "image", None):
+        cluster.image = args.image
     targets = [cluster.node(n) for n in args.nodes] if args.nodes else cluster.live
     ship_image(cluster, targets)
     # One at a time: the others keep everyone playing (a node's players log in again elsewhere meanwhile).
@@ -653,6 +658,63 @@ def cmd_deploy(cluster, args):
         if not wait_health(n):
             die(f"{n}: not healthy after the restart; stopping here (the others weren't touched)")
         say(f"{n}: healthy")
+
+
+# The osu-web image runs as these services on the main node; one ship, all of them restarted.
+OSU_WEB_SERVICES = ["osu-web", "php", "job", "scheduler"]
+VANILLA_MODES = [0, 1, 2, 3]
+AKATSUKI_MODES = [4, 5, 6, 8]
+
+
+def service_home(cluster, service):
+    """(node, compose dir) of the node that runs a service: the workers node for the worker services (when there is
+    one), else the main node's stack."""
+    if service in WORKER_SERVICES and cluster.workers:
+        return cluster.workers, WORKERS_DIR
+    return cluster.main, STACK
+
+
+def cmd_images(cluster, args):
+    """Ships images to the node running each service and restarts it there (TomYum itself: `deploy`, one node at a
+    time). SERVICE=IMAGE ships IMAGE (a local tag, or on image_from) under the name the node's compose file uses;
+    plain SERVICE ships that name. With --pull the node pulls it from its registry instead (ppy's images)."""
+    source = f"ssh {cluster.image_from} " if cluster.image_from else ""
+    for item in args.services:
+        service, _, image = item.partition("=")
+        if service == "server":
+            die("TomYum itself: tomyum-cluster deploy [--image TAG] (restarts the nodes one at a time)")
+        node, cdir = service_home(cluster, service)
+        restart = OSU_WEB_SERVICES if service in OSU_WEB_SERVICES else [service]
+        names = (ssh(node, f"cd {cdir} && sudo docker compose config --images {shlex.quote(service)}", capture=True, check=False) or "").split()
+        if not names:
+            die(f"{node}: no service {service} in {cdir}")
+        name = names[0]
+        if args.pull:
+            say(f"{node}: pulling {name}")
+            ssh(node, f"cd {cdir} && sudo docker compose pull -q {shlex.quote(service)}")
+        else:
+            image = image or name
+            say(f"{node}: image {image}" + (f" as {name}" if image != name else ""))
+            run(f"{source}sudo docker save {shlex.quote(image)} | gzip -1 | ssh -o BatchMode=yes {node.ssh} "
+                f"'gunzip | sudo docker load >/dev/null && sudo docker tag {shlex.quote(image)} {shlex.quote(name)}'")
+        say(f"{node}: restarting {', '.join(restart)}")
+        ssh(node, f"cd {cdir} && sudo docker compose up -d --no-deps --no-build {' '.join(restart)} 2>&1 | grep -E 'Start|Recreat|rror' | sort | uniq -c || true")
+        bad = ssh(node, f"cd {cdir} && sudo docker compose ps --format '{{{{.Service}}}} {{{{.State}}}}' {' '.join(restart)} | grep -v ' running$'", capture=True, check=False)
+        if bad and bad.strip():
+            die(f"{node}: not running after the restart: {bad.strip()} (ssh {node.ssh} 'cd {cdir} && sudo docker compose logs {restart[0]}')")
+        say(f"{node}: {', '.join(restart)} running")
+
+
+def cmd_rework(cluster, args):
+    """Queues a pp rework on the main node's Redis, as the pp updater does when an update goes live: TomYum picks it
+    up and recalculates every play of the library's modes (vanilla: osu!, taiko, catch, mania; akatsuki: RX/AP)."""
+    modes = {"vanilla": VANILLA_MODES, "akatsuki": AKATSUKI_MODES}.get(args.library) or die("library: vanilla or akatsuki")
+    body = json.dumps({"library": args.library, "modes": modes, "fromVersion": args.from_version, "toVersion": args.to_version,
+                       "reason": f"pp library updated: {args.to_version}", "actorId": args.actor})
+    m = cluster.main
+    ssh(m, f"cd {STACK} && sudo docker compose exec -T redis redis-cli LPUSH tomyum:pp-rework-requests {shlex.quote(body)} >/dev/null")
+    say(f"{m}: rework queued ({args.library} {args.from_version} → {args.to_version}); TomYum starts it within a minute. "
+        "Watch it on the admin panel's pp page.")
 
 
 def cmd_status(cluster, args):
@@ -768,10 +830,20 @@ def main():
         sub.add_parser(name).add_argument("node")
     deploy = sub.add_parser("deploy")
     deploy.add_argument("nodes", nargs="*")
+    deploy.add_argument("--image", help="ship this TomYum image instead of the config's (e.g. a new build's tag)")
+    images = sub.add_parser("images")
+    images.add_argument("services", nargs="+", metavar="SERVICE[=IMAGE]")
+    images.add_argument("--pull", action="store_true", help="pull from the registry on the node instead of shipping")
+    rework = sub.add_parser("rework")
+    rework.add_argument("library", choices=["vanilla", "akatsuki"])
+    rework.add_argument("from_version")
+    rework.add_argument("to_version")
+    rework.add_argument("--actor", type=int, required=True, help="the staff user id the rework is logged under")
     args = parser.parse_args()
     cluster = Cluster(args.config)
     {"status": cmd_status, "mesh": cmd_mesh, "main": cmd_main, "route": cmd_route, "lb": cmd_lb, "add": cmd_add,
-     "remove": cmd_remove, "deploy": cmd_deploy, "workers": cmd_workers}[args.command](cluster, args)
+     "remove": cmd_remove, "deploy": cmd_deploy, "workers": cmd_workers, "images": cmd_images,
+     "rework": cmd_rework}[args.command](cluster, args)
 
 
 if __name__ == "__main__":
