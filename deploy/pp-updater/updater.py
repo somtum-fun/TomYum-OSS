@@ -259,6 +259,14 @@ def update_akatsuki(job: Job) -> None:
 
 
 def update_vanilla(job: Job) -> None:
+    # A cluster (tomyum-cluster) runs TomYum on several nodes and the score processor on the workers node, which this
+    # machine can't rebuild: say how instead of failing halfway.
+    if "score-processor" not in compose("config", "--services").split():
+        raise RuntimeError(
+            "This server is a cluster: the score processor and the other TomYum nodes aren't on this machine. "
+            "From the build machine: bump the ppy version in src/TomYum.Performance, build the TomYum image, then "
+            "`tomyum-cluster deploy --image TAG`, `tomyum-cluster images --pull beatmap-difficulty-lookup-cache` "
+            "(and `images score-processor=TAG` when the processor changed), then `tomyum-cluster rework vanilla FROM TO --actor ID`.")
     version, ref = current_vanilla()
     latest_ref = head_commit(PROCESSOR_REPO, "master")
     latest = processor_ppy_version(latest_ref)
