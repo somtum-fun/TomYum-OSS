@@ -40,6 +40,23 @@ cp cluster.example.ini cluster.ini     # then fill it in (git ignores cluster.in
 ./tomyum-cluster remove aws-1          # out of Cloudflare and the routing, then stopped
 ```
 
+### Updating images and pp
+
+Everything is built on the build machine (or `image_from`), then shipped to the node that runs it:
+
+```sh
+./tomyum-cluster deploy --image tomyum-server:NEW    # TomYum, every node one at a time (then set image = in cluster.ini)
+./tomyum-cluster images score-processor=tomyum-score-processor:NEW circleguard=tomyum-circleguard:NEW
+./tomyum-cluster images osu-web=tomyum/osu-web:NEW   # the website: osu-web, php, job and scheduler restart together
+./tomyum-cluster images pp-sidecar plara             # same tag as the compose file uses, shipped as it is here
+./tomyum-cluster images --pull beatmap-difficulty-lookup-cache   # ppy's images: pulled on the node
+./tomyum-cluster rework vanilla "ppy 2026.1026.0" "ppy 2026.1124.0" --actor 2   # recalculate after a pp update
+```
+
+A vanilla pp update on a cluster (the admin panel's Update button only works on one machine): bump the ppy version
+in `src/TomYum.Performance`, build the TomYum image, `deploy --image`, `images --pull beatmap-difficulty-lookup-cache`
+(and the score processor's image when its `PROCESSOR_REF` changed), then `rework`.
+
 A new VM: Ubuntu 24.04, your ssh key, passwordless sudo, ports 80/443 open to Cloudflare's ranges and UDP 51820 open
 to the other nodes. `add` takes about ten minutes, most of it copying the image.
 
