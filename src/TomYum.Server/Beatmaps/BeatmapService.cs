@@ -313,8 +313,25 @@ public sealed class BeatmapService : IDisposable
             WarmInBackground(md5);
             return ApplyOverride(stored);
         }
-        return await GetByMd5Async(md5, cancellationToken).ConfigureAwait(false);
+
+        // First leaderboard of an uncached map: wait up to 15 s for the mirror/osu! round-trip, no longer — a slow
+        // mirror mustn't hang the leaderboard. If it doesn't answer in time, tell the caller the map isn't known yet
+        // (the client shows "not submitted") and let the background warm finish caching it for the next request.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(LeaderboardLookupDeadline);
+        try
+        {
+            return await GetByMd5Async(md5, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            WarmInBackground(md5);
+            return null;
+        }
     }
+
+    // How long a leaderboard read waits for the inline first lookup before it gives up and warms in the background.
+    private static readonly TimeSpan LeaderboardLookupDeadline = TimeSpan.FromSeconds(15);
 
     // The full lookup for md5, once at a time, off the request.
     private void WarmInBackground(string md5)
