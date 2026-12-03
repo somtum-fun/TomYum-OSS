@@ -165,6 +165,7 @@ public sealed class BeatmapMirror
                 Source = String(set, "source"),
                 Tags = String(set, "tags"),
                 Video = Bool(set, "video"),
+                Nsfw = Bool(set, "nsfw"),
                 Storyboard = Bool(set, "storyboard"),
                 ApprovedDate = Date(set, "ranked_date"),
                 PackTags = set.ValueKind == JsonValueKind.Object && set.TryGetProperty("pack_tags", out var packs) && packs.ValueKind == JsonValueKind.Array

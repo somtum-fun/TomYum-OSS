@@ -64,6 +64,15 @@ public sealed class OsuApiBudgetAndMirrorTests
     }
 
     [Fact]
+    public void TheMirrorsExplicitMark_IsRead()
+    {
+        var explicitSet = SetJson.Replace("\"video\"", "\"nsfw\":true,\"video\"", StringComparison.Ordinal);
+        Assert.NotEqual(SetJson, explicitSet);
+        Assert.True(Assert.Single(BeatmapMirror.ParseSet(JsonDocument.Parse(explicitSet).RootElement)).Details!.Nsfw);
+        Assert.Null(Assert.Single(BeatmapMirror.ParseSet(JsonDocument.Parse(SetJson).RootElement)).Details!.Nsfw);
+    }
+
+    [Fact]
     public async Task Lookups_AskTheMirrorFirst_AndOsuOnlyForWhatItDoesntKnow()
     {
         var mirrorCalls = new List<string>();

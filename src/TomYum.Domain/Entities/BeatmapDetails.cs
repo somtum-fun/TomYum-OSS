@@ -53,6 +53,9 @@ public sealed class BeatmapDetails
     /// <summary>Whether the set has a video.</summary>
     public bool? Video { get; set; }
 
+    /// <summary>The set has explicit content (osu!'s <c>nsfw</c>): the website asks before showing it.</summary>
+    public bool? Nsfw { get; set; }
+
     /// <summary>Whether the set has a storyboard.</summary>
     public bool? Storyboard { get; set; }
 

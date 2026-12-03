@@ -262,6 +262,7 @@ public sealed class OsuWebBeatmapMirror
         if (details.Tags is { } tags)
             set.Tags = OsuWebBeatmaps.Truncate(tags, 1000);
         set.Video = details.Video ?? set.Video;
+        set.Nsfw = details.Nsfw ?? set.Nsfw;
         set.Storyboard = details.Storyboard ?? set.Storyboard;
         if (details.ApprovedDate is { } approvedDate && set.ApprovedDate is not null)
             set.ApprovedDate = OsuWebBeatmaps.ToTimestamp(approvedDate, set.ApprovedDate.Value);

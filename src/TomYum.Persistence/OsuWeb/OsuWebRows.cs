@@ -128,6 +128,9 @@ public sealed class OsuWebBeatmapset
 
     public bool Video { get; set; }
 
+    /// <summary>Explicit content: the website shows a warning first (players can turn it off).</summary>
+    public bool Nsfw { get; set; }
+
     public bool Storyboard { get; set; }
 }
 

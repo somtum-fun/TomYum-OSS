@@ -192,6 +192,8 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddLeaderHostedService<OsuWebRankHistoryJob>();
     // Featured artist tags (and descriptions/nominators) for sets imported before imports brought them.
     builder.Services.AddLeaderHostedService<BeatmapsetExtrasBackfill>();
+    // Explicit-content marks (osu!'s nsfw) for sets imported before imports brought them.
+    builder.Services.AddLeaderHostedService<BeatmapsetNsfwBackfill>();
     // Lazer presence (TomYum's spectator build publishes it to Redis) and the website's online graph.
     builder.Services.AddSingleton(sp => new LazerPresence(
         sp.GetRequiredService<ILogger<LazerPresence>>(), sp.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>()));
