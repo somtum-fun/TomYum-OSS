@@ -685,10 +685,13 @@ def cmd_images(cluster, args):
             die("TomYum itself: tomyum-cluster deploy [--image TAG] (restarts the nodes one at a time)")
         node, cdir = service_home(cluster, service)
         restart = OSU_WEB_SERVICES if service in OSU_WEB_SERVICES else [service]
-        names = (ssh(node, f"cd {cdir} && sudo docker compose config --images {shlex.quote(service)}", capture=True, check=False) or "").split()
-        if not names:
-            die(f"{node}: no service {service} in {cdir}")
-        name = names[0]
+        # The service's own image name. Not `config --images SERVICE`: that also lists the images of what it depends on
+        # (old-web's came out as mysql:8.4 first, and the new image was tagged as the database's on 2026-12-03).
+        config = ssh(node, f"cd {cdir} && sudo docker compose config --format json", capture=True, check=False) or ""
+        try:
+            name = json.loads(config)["services"][service]["image"]
+        except (ValueError, KeyError, TypeError):
+            die(f"{node}: no service {service} (or no image for it) in {cdir}")
         if args.pull:
             say(f"{node}: pulling {name}")
             ssh(node, f"cd {cdir} && sudo docker compose pull -q {shlex.quote(service)}")
