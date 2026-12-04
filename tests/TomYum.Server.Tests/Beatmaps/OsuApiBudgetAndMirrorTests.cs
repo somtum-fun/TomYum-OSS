@@ -109,6 +109,42 @@ public sealed class OsuApiBudgetAndMirrorTests
     }
 
     [Fact]
+    public async Task FlatBeatmapResponseWithoutSet_FollowsUpWithSetEndpointForMetadata()
+    {
+        // osu.direct's /api/v2/b/{id} and /api/v2/md5/{md5} omit the nested set/beatmapset object.
+        const string flatMapJson = """
+            {"id": 5436733, "beatmapset_id": 2476607, "checksum": "285b4d5d3de627e642431948c5c1fd3d", "version": "FOREVER LOVED!",
+             "mode_int": 0, "ranked": 1, "difficulty_rating": 6.90278, "total_length": 365, "hit_length": 339, "max_combo": 2496,
+             "cs": 3.8, "ar": 9.5, "accuracy": 9, "drain": 5, "bpm": 225, "count_circles": 1201, "count_sliders": 987, "count_spinners": 10,
+             "last_updated": "2025-12-29T20:10:31Z"}
+            """;
+
+        var mirrorCalls = new List<string>();
+        var mirror = new BeatmapMirror(
+            new HttpClient(new Stub(path =>
+            {
+                mirrorCalls.Add(path);
+                return path switch
+                {
+                    "/api/v2/b/5436733" => (HttpStatusCode.OK, flatMapJson),
+                    "/api/v2/md5/285b4d5d3de627e642431948c5c1fd3d" => (HttpStatusCode.OK, flatMapJson),
+                    "/api/v2/s/2476607" => (HttpStatusCode.OK, SetJson),
+                    _ => (HttpStatusCode.NotFound, "{}"),
+                };
+            })) { BaseAddress = new Uri("https://osu.direct/") },
+            new MirrorOptions(), Pool(new OsuApiBudget(TimeProvider.System, 1000)), NullLogger<BeatmapMirror>.Instance);
+
+        var byId = await mirror.GetByIdAsync(5436733);
+        Assert.NotNull(byId);
+        Assert.Equal(("t+pazolite", "Gumbarlzo!", "Ldnz"), (byId.Artist, byId.Title, byId.Creator));
+
+        var byMd5 = await mirror.GetByMd5Async("285b4d5d3de627e642431948c5c1fd3d");
+        Assert.NotNull(byMd5);
+        Assert.Equal(("t+pazolite", "Gumbarlzo!", "Ldnz"), (byMd5.Artist, byMd5.Title, byMd5.Creator));
+        Assert.Contains("/api/v2/s/2476607", mirrorCalls);
+    }
+
+    [Fact]
     public async Task A429_PausesTheMirrorUntilItsRetryAfter_AndBulkJobsNeverAskIt()
     {
         var calls = 0;

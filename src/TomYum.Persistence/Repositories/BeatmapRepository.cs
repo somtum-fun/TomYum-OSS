@@ -75,10 +75,13 @@ public sealed class BeatmapRepository : IBeatmapRepository
         {
             existing.SetId      = beatmap.SetId;
             existing.Md5        = beatmap.Md5;
-            existing.Artist     = beatmap.Artist;
-            existing.Title      = beatmap.Title;
+            if (!string.IsNullOrEmpty(beatmap.Artist) || string.IsNullOrEmpty(existing.Artist))
+                existing.Artist = beatmap.Artist;
+            if (!string.IsNullOrEmpty(beatmap.Title) || string.IsNullOrEmpty(existing.Title))
+                existing.Title  = beatmap.Title;
             existing.Version    = beatmap.Version;
-            existing.Creator    = beatmap.Creator;
+            if (!string.IsNullOrEmpty(beatmap.Creator) || string.IsNullOrEmpty(existing.Creator))
+                existing.Creator = beatmap.Creator;
             existing.Mode       = beatmap.Mode;
             existing.StarRating = beatmap.StarRating;
             existing.TotalLength = beatmap.TotalLength;

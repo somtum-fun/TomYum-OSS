@@ -191,9 +191,12 @@ public sealed class OsuWebBeatmapMirror
             set = new OsuWebBeatmapset { BeatmapsetId = (uint)beatmap.SetId, SubmitDate = lastUpdate };
             _db.Beatmapsets.Add(set);
         }
-        set.Artist = OsuWebBeatmaps.Truncate(beatmap.Artist);
-        set.Title = OsuWebBeatmaps.Truncate(beatmap.Title);
-        set.Creator = OsuWebBeatmaps.Truncate(beatmap.Creator);
+        if (!string.IsNullOrEmpty(beatmap.Artist) || string.IsNullOrEmpty(set.Artist))
+            set.Artist = OsuWebBeatmaps.Truncate(beatmap.Artist);
+        if (!string.IsNullOrEmpty(beatmap.Title) || string.IsNullOrEmpty(set.Title))
+            set.Title = OsuWebBeatmaps.Truncate(beatmap.Title);
+        if (!string.IsNullOrEmpty(beatmap.Creator) || string.IsNullOrEmpty(set.Creator))
+            set.Creator = OsuWebBeatmaps.Truncate(beatmap.Creator);
         // A status staff set here (not osu!'s): qualified enters osu-web's ranking queue once, so
         // later writes (refreshes of a set with other difficulties still pending, or a set osu-web
         // qualified from nominations with its own queue date) keep the date; coming back from

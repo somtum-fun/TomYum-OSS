@@ -90,7 +90,7 @@ public sealed class BeatmapMirror
         if (beatmapId <= 0)
             return null;
         using var json = await GetAsync($"api/v2/b/{beatmapId}", cancellationToken).ConfigureAwait(false);
-        return json is null ? null : ParseBeatmapWithSet(json.RootElement);
+        return json is null ? null : await ParseOrFetchSetAsync(json.RootElement, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Beatmap?> GetByMd5Async(string md5, CancellationToken cancellationToken = default)
@@ -98,7 +98,25 @@ public sealed class BeatmapMirror
         if (string.IsNullOrEmpty(md5) || md5.Length != 32 || !md5.All(char.IsAsciiHexDigit))
             return null;
         using var json = await GetAsync($"api/v2/md5/{md5.ToLowerInvariant()}", cancellationToken).ConfigureAwait(false);
-        return json is null ? null : ParseBeatmapWithSet(json.RootElement) is { } map && string.Equals(map.Md5, md5, StringComparison.OrdinalIgnoreCase) ? map : null;
+        if (json is null)
+            return null;
+        var map = await ParseOrFetchSetAsync(json.RootElement, cancellationToken).ConfigureAwait(false);
+        return map is not null && string.Equals(map.Md5, md5, StringComparison.OrdinalIgnoreCase) ? map : null;
+    }
+
+    private async Task<Beatmap?> ParseOrFetchSetAsync(JsonElement map, CancellationToken cancellationToken)
+    {
+        if (ParseBeatmapWithSet(map) is { } withSet)
+            return withSet;
+
+        // Mirrors like osu.direct return flat difficulty JSON on /api/v2/b/{id} and /api/v2/md5/{md5}
+        // without a nested set/beatmapset object; follow up on /api/v2/s/{setId} so artist/title/creator aren't blank.
+        if (Int(map, "id") is > 0 and var id && Int(map, "beatmapset_id") is > 0 and var setId)
+        {
+            var setMaps = await GetSetAsync(setId, cancellationToken).ConfigureAwait(false);
+            return setMaps.FirstOrDefault(b => b.Id == id);
+        }
+        return null;
     }
 
     public async Task<IReadOnlyList<Beatmap>> GetSetAsync(int setId, CancellationToken cancellationToken = default)
@@ -125,6 +143,8 @@ public sealed class BeatmapMirror
         var set = map.TryGetProperty("set", out var s) && s.ValueKind == JsonValueKind.Object ? s
             : map.TryGetProperty("beatmapset", out var b) && b.ValueKind == JsonValueKind.Object ? b
             : default;
+        if (set.ValueKind != JsonValueKind.Object)
+            return null;
         var beatmap = Parse(map, set);
         return beatmap.Id > 0 && beatmap.SetId > 0 ? beatmap : null;
     }
