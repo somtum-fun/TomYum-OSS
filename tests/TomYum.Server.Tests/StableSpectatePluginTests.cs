@@ -1,6 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text.Json;
+
+using StackExchange.Redis;
 
 using TomYum.Plugins.Abstractions;
 using TomYum.Plugins.Loader;
@@ -91,6 +95,104 @@ public class StableSpectatePluginTests
             await loader.UnloadAsync(plugin);
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Multi_node_ticks_merge_online_players_and_keep_surviving_node_on_shutdown()
+    {
+        var store = new FakeRedisStore();
+        var (root1, plugin1, loader1) = await LoadRealPluginAsync();
+        var (root2, plugin2, loader2) = await LoadRealPluginAsync();
+        try
+        {
+            var view1 = new FakePlayerView([
+                new PluginPlayerInfo(10, "lily", 1, 2, "Map A", "md5a", 1001, 0, 0, "b20261118.1", "stable"),
+                new PluginPlayerInfo(99, "ircuser", 1, 0, "", "", 0, 0, 0, "irc", "irc"),
+            ]);
+            var view2 = new FakePlayerView([
+                new PluginPlayerInfo(410, "Lilian", 1, 0, "", "", 0, 0, 0, "b20261118.1", "stable"),
+            ]);
+            var spec = new FakeSpectating();
+            var events1 = new Events();
+            var events2 = new Events();
+
+            await plugin1.InitializeAsync(new Context(new Logger(), events1, view1, spec, store.Multiplexer, intervalSeconds: 60));
+            await plugin2.InitializeAsync(new Context(new Logger(), events2, view2, spec, store.Multiplexer, intervalSeconds: 60));
+
+            await InvokeTickAsync(plugin1);
+            await InvokeTickAsync(plugin2);
+
+            Assert.True(store.Strings.TryGetValue("tomyum:stable-spectate:players", out var mergedJson));
+            using (var doc = JsonDocument.Parse(mergedJson!))
+            {
+                Assert.True(doc.RootElement.TryGetProperty("10", out _));
+                Assert.True(doc.RootElement.TryGetProperty("410", out _));
+                Assert.False(doc.RootElement.TryGetProperty("99", out _)); // IRC excluded
+            }
+
+            // Shutting down node 1 removes only node 1's players, keeping node 2's online player intact.
+            await plugin1.ShutdownAsync();
+            Assert.True(store.Strings.TryGetValue("tomyum:stable-spectate:players", out var afterShutdownJson));
+            using (var doc = JsonDocument.Parse(afterShutdownJson!))
+            {
+                Assert.False(doc.RootElement.TryGetProperty("10", out _));
+                Assert.True(doc.RootElement.TryGetProperty("410", out _));
+            }
+
+            await plugin2.ShutdownAsync();
+        }
+        finally
+        {
+            await loader1.UnloadAsync(plugin1);
+            await loader2.UnloadAsync(plugin2);
+            Directory.Delete(root1, recursive: true);
+            Directory.Delete(root2, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Preserves_beatmap_when_status_becomes_idle_before_final_passed_bundle()
+    {
+        var store = new FakeRedisStore();
+        store.Strings["tomyum:stable-spectate:watched"] = "[10]";
+        var (root, plugin, loader) = await LoadRealPluginAsync();
+        try
+        {
+            var view = new FakePlayerView([
+                new PluginPlayerInfo(10, "lily", 1, 2, "Map A", "md5a", 7777, 64, 0, "b20261118.1", "stable"),
+            ]);
+            var spec = new FakeSpectating();
+            var events = new Events();
+
+            await plugin.InitializeAsync(new Context(new Logger(), events, view, spec, store.Multiplexer, intervalSeconds: 60));
+            await InvokeTickAsync(plugin);
+
+            // osu!(stable) flips status to Idle (BeatmapId = 0) right before its final Passed (action = 3) bundle arrives.
+            view.Players = [
+                new PluginPlayerInfo(10, "lily", 1, 0, "", "", 0, 0, 0, "b20261118.1", "stable"),
+            ];
+            await events.PublishAsync(new SpectateFrameEvent(10, Bundle(true, action: 3, (2000, 128f, 96f, 0))));
+
+            var published = Assert.Single(store.Published);
+            Assert.Equal("tomyum:stable-spectate:frames", published.Channel);
+            using var doc = JsonDocument.Parse(published.Message);
+            Assert.Equal(7777L, doc.RootElement.GetProperty("BeatmapId").GetInt64());
+            Assert.Equal(64u, doc.RootElement.GetProperty("Mods").GetUInt32());
+            Assert.Equal(3, doc.RootElement.GetProperty("Action").GetInt32());
+
+            await plugin.ShutdownAsync();
+        }
+        finally
+        {
+            await loader.UnloadAsync(plugin);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static Task InvokeTickAsync(IPlugin plugin)
+    {
+        var tick = plugin.GetType().GetMethod("TickAsync", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
+        return (Task)tick.Invoke(plugin, [CancellationToken.None])!;
     }
 
     private static byte[] Bundle(bool todaysLayout, byte action, params (int Time, float X, float Y, byte Buttons)[] frames)
@@ -188,16 +290,26 @@ public class StableSpectatePluginTests
 
     private sealed class Events : IEventBus
     {
+        private readonly List<object> _handlers = new();
+
         public int Subscriptions { get; private set; }
 
         public IDisposable Subscribe<TEvent>(Func<TEvent, CancellationToken, Task> handler) where TEvent : IPluginEvent
         {
             Subscriptions++;
-            return new Unsub(() => Subscriptions--);
+            _handlers.Add(handler);
+            return new Unsub(() =>
+            {
+                Subscriptions--;
+                _handlers.Remove(handler);
+            });
         }
 
-        public Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default) where TEvent : IPluginEvent =>
-            Task.CompletedTask;
+        public async Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default) where TEvent : IPluginEvent
+        {
+            foreach (var h in _handlers.OfType<Func<TEvent, CancellationToken, Task>>().ToList())
+                await h(@event, cancellationToken);
+        }
 
         private sealed class Unsub(Action dispose) : IDisposable
         {
@@ -205,9 +317,15 @@ public class StableSpectatePluginTests
         }
     }
 
-    private sealed class Context(IPluginLogger logger, IEventBus events) : IPluginContext
+    private sealed class Context(
+        IPluginLogger logger,
+        IEventBus events,
+        IHostPlayerView? playerView = null,
+        IHostSpectating? spectating = null,
+        IConnectionMultiplexer? redis = null,
+        int intervalSeconds = 2) : IPluginContext, IServiceProvider
     {
-        public IPluginConfig Config { get; } = new EmptyConfig();
+        public IPluginConfig Config { get; } = new FixedIntervalConfig(intervalSeconds);
 
         public IPluginLogger Logger { get; } = logger;
 
@@ -219,13 +337,189 @@ public class StableSpectatePluginTests
 
         public IPluginDataAccess? Data => null;
 
-        public TService? GetHostService<TService>() where TService : class => null;
+        public TService? GetHostService<TService>() where TService : class
+        {
+            if (typeof(TService) == typeof(IHostPlayerView))
+                return playerView as TService;
+            if (typeof(TService) == typeof(IHostSpectating))
+                return spectating as TService;
+            if (typeof(TService) == typeof(IServiceProvider) && redis is not null)
+                return this as TService;
+            return null;
+        }
+
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(IConnectionMultiplexer) ? redis : null;
     }
 
-    private sealed class EmptyConfig : IPluginConfig
+    private sealed class FixedIntervalConfig(int intervalSeconds) : IPluginConfig
     {
-        public T? Get<T>(string key, T? defaultValue = default) => defaultValue;
+        public T? Get<T>(string key, T? defaultValue = default) =>
+            key == "intervalSeconds" && typeof(T) == typeof(int) ? (T)(object)intervalSeconds : defaultValue;
 
         public TOptions Bind<TOptions>() where TOptions : new() => new();
+    }
+
+    private sealed class FakePlayerView(IReadOnlyList<PluginPlayerInfo> initial) : IHostPlayerView
+    {
+        public IReadOnlyList<PluginPlayerInfo> Players { get; set; } = initial;
+
+        public int OnlineCount => Players.Count;
+
+        public IReadOnlyList<PluginPlayerInfo> OnlinePlayers => Players;
+
+        public PluginPlayerInfo? FindByUserId(long userId) => Players.FirstOrDefault(p => p.UserId == userId);
+
+        public PluginPlayerInfo? FindByUsername(string username) =>
+            Players.FirstOrDefault(p => string.Equals(p.Username, username, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class FakeSpectating : IHostSpectating
+    {
+        private readonly HashSet<long> _botWatching = new();
+
+        public string BotName => "LimeBot";
+
+        public bool AttachBot(long hostUserId) => _botWatching.Add(hostUserId);
+
+        public bool AttachBotQuietly(long hostUserId) => _botWatching.Add(hostUserId);
+
+        public bool DetachBot(long hostUserId) => _botWatching.Remove(hostUserId);
+
+        public bool IsBotWatching(long hostUserId) => _botWatching.Contains(hostUserId);
+
+        public Task<bool> ShowWatcherAsync(long hostUserId, long watcherUserId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public bool HideWatcher(long hostUserId, long watcherUserId) => true;
+
+        public IReadOnlyCollection<long> ShownWatchers(long hostUserId) => Array.Empty<long>();
+    }
+
+    private sealed class FakeRedisStore
+    {
+        public ConcurrentDictionary<string, string> Strings { get; } = new(StringComparer.Ordinal);
+
+        public ConcurrentDictionary<string, ConcurrentDictionary<string, string>> Hashes { get; } = new(StringComparer.Ordinal);
+
+        public List<(string Channel, string Message)> Published { get; } = new();
+
+        public IConnectionMultiplexer Multiplexer { get; }
+
+        public FakeRedisStore()
+        {
+            var db = DispatchProxy.Create<IDatabase, DbProxy>();
+            ((DbProxy)(object)db).Store = this;
+
+            var sub = DispatchProxy.Create<ISubscriber, SubProxy>();
+            ((SubProxy)(object)sub).Store = this;
+
+            var mux = DispatchProxy.Create<IConnectionMultiplexer, MuxProxy>();
+            ((MuxProxy)(object)mux).Db = db;
+            ((MuxProxy)(object)mux).Sub = sub;
+            Multiplexer = mux;
+        }
+
+        public class MuxProxy : DispatchProxy
+        {
+            public IDatabase Db { get; set; } = null!;
+
+            public ISubscriber Sub { get; set; } = null!;
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+                targetMethod?.Name switch
+                {
+                    nameof(IConnectionMultiplexer.GetDatabase) => Db,
+                    nameof(IConnectionMultiplexer.GetSubscriber) => Sub,
+                    _ => throw new NotSupportedException(targetMethod?.Name),
+                };
+        }
+
+        public class SubProxy : DispatchProxy
+        {
+            public FakeRedisStore Store { get; set; } = null!;
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            {
+                if (targetMethod?.Name == nameof(ISubscriber.PublishAsync) && args is not null)
+                {
+                    var ch = ((RedisChannel)args[0]!).ToString();
+                    var msg = ((RedisValue)args[1]!).ToString();
+                    lock (Store.Published)
+                        Store.Published.Add((ch, msg));
+                    return Task.FromResult(1L);
+                }
+
+                throw new NotSupportedException(targetMethod?.Name);
+            }
+        }
+
+        public class DbProxy : DispatchProxy
+        {
+            public FakeRedisStore Store { get; set; } = null!;
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            {
+                if (targetMethod is null || args is null)
+                    throw new NotSupportedException();
+
+                switch (targetMethod.Name)
+                {
+                    case nameof(IDatabase.HashSetAsync) when args[1] is RedisValue field && args[2] is RedisValue val:
+                    {
+                        var key = ((RedisKey)args[0]!).ToString();
+                        var map = Store.Hashes.GetOrAdd(key, _ => new ConcurrentDictionary<string, string>(StringComparer.Ordinal));
+                        var isNew = !map.ContainsKey(field.ToString());
+                        map[field.ToString()] = val.ToString();
+                        return Task.FromResult(isNew);
+                    }
+                    case nameof(IDatabase.HashGetAllAsync):
+                    {
+                        var key = ((RedisKey)args[0]!).ToString();
+                        if (!Store.Hashes.TryGetValue(key, out var map))
+                            return Task.FromResult(Array.Empty<HashEntry>());
+                        return Task.FromResult(map.Select(kv => new HashEntry(kv.Key, kv.Value)).ToArray());
+                    }
+                    case nameof(IDatabase.HashDeleteAsync) when args[1] is RedisValue singleField:
+                    {
+                        var key = ((RedisKey)args[0]!).ToString();
+                        var removed = Store.Hashes.TryGetValue(key, out var map) && map.TryRemove(singleField.ToString(), out _);
+                        return Task.FromResult(removed);
+                    }
+                    case nameof(IDatabase.HashDeleteAsync) when args[1] is RedisValue[] fields:
+                    {
+                        var key = ((RedisKey)args[0]!).ToString();
+                        long count = 0;
+                        if (Store.Hashes.TryGetValue(key, out var map))
+                        {
+                            foreach (var f in fields)
+                            {
+                                if (map.TryRemove(f.ToString(), out _))
+                                    count++;
+                            }
+                        }
+                        return Task.FromResult(count);
+                    }
+                    case nameof(IDatabase.KeyExpireAsync):
+                        return Task.FromResult(true);
+                    case nameof(IDatabase.KeyDeleteAsync) when args[0] is RedisKey delKey:
+                        return Task.FromResult(Store.Strings.TryRemove(delKey.ToString(), out _));
+                    case nameof(IDatabase.StringSetAsync):
+                    {
+                        var key = ((RedisKey)args[0]!).ToString();
+                        var val = ((RedisValue)args[1]!).ToString();
+                        Store.Strings[key] = val;
+                        return Task.FromResult(true);
+                    }
+                    case nameof(IDatabase.StringGetAsync):
+                    {
+                        var key = ((RedisKey)args[0]!).ToString();
+                        return Task.FromResult(Store.Strings.TryGetValue(key, out var val) ? (RedisValue)val : RedisValue.Null);
+                    }
+                    default:
+                        throw new NotSupportedException(targetMethod.Name);
+                }
+            }
+        }
     }
 }
