@@ -131,7 +131,7 @@ public sealed class OsuWebBeatmapset
     /// <summary>Explicit content: the website shows a warning first (players can turn it off).</summary>
     public bool Nsfw { get; set; }
 
-    /// <summary>AI-generated beatmap or song: hidden by default and cannot be ranked, qualified or loved.</summary>
+    /// <summary>AI-generated beatmap or song: hidden by default and cannot be ranked, qualified or loved (maximum status is Approved).</summary>
     public bool AiGenerated { get; set; }
 
     public bool Storyboard { get; set; }

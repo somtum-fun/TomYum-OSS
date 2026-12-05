@@ -132,7 +132,7 @@ public sealed class AiMapDetectorTests : IDisposable
     }
 
     [Fact]
-    public async Task BeatmapStatusChanger_MapCommands_AndAdminEndpoint_BlockAiSetsAndAllowPendingOrGraveyard()
+    public async Task BeatmapStatusChanger_MapCommands_AndAdminEndpoint_BlockRankQualifyLoveOnAiSets_AndAllowApprovedOrPending()
     {
         var repository = new InMemoryBeatmapRepository();
         await repository.UpsertAsync(new Beatmap
@@ -164,22 +164,26 @@ public sealed class AiMapDetectorTests : IDisposable
         using var scope = services.CreateScope();
         var changer = scope.ServiceProvider.GetRequiredService<BeatmapStatusChanger>();
 
-        foreach (var forbidden in new[] { RankedStatus.Qualified, RankedStatus.Ranked, RankedStatus.Approved, RankedStatus.Loved })
+        foreach (var forbidden in new[] { RankedStatus.Qualified, RankedStatus.Ranked, RankedStatus.Loved })
         {
             var ex = await Assert.ThrowsAsync<BeatmapStatusException>(() => changer.ChangeAsync(10000000, forbidden, null, actorId: 2));
             Assert.Equal(BeatmapStatusChanger.AiStatusRefusal, ex.Message);
         }
 
-        // Admin endpoint returns 422 for qualify/rank/approve/love and 200 OK for pending/graveyard.
+        // Admin endpoint returns 422 for qualify/rank/love and 200 OK for approved/pending/graveyard.
         var adminCtx = new DefaultHttpContext();
         adminCtx.Request.Headers["X-Actor-Id"] = "2";
-        foreach (var status in new[] { "qualified", "ranked", "approved", "loved" })
+        foreach (var status in new[] { "qualified", "ranked", "loved" })
         {
             var res = await AdminEndpoints.ChangeStatusAsync(10000000, new StatusChangeRequest(status, null), changer, adminCtx, CancellationToken.None);
             Assert.Equal(StatusCodes.Status422UnprocessableEntity, ((IStatusCodeHttpResult)res).StatusCode);
         }
 
-        // !map command refuses qualify/rank/approve/love and allows unrank/pending/graveyard.
+        var approvedRes = await AdminEndpoints.ChangeStatusAsync(10000000, new StatusChangeRequest("approved", null), changer, adminCtx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status200OK, ((IStatusCodeHttpResult)approvedRes).StatusCode);
+        Assert.Equal(RankedStatus.Approved, (await repository.GetByIdAsync(10000000))!.Status);
+
+        // !map command refuses qualify/rank/love and allows approve/unrank/pending/graveyard.
         var npStore = new NowPlayingStore();
         npStore.Set(2, new NowPlaying(10000000, 10000000, 0, Mods.None));
         var mapCommands = new MapCommands(
@@ -189,11 +193,12 @@ public sealed class AiMapDetectorTests : IDisposable
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [BanchoHosts.DomainConfigKey] = "test.local" }).Build());
         var caller = new PlayerRegistry().Add(new BanchoPresence { UserId = 2, Username = "Admin" });
 
-        foreach (var cmd in new[] { "qualify", "rank", "approve", "love" })
+        foreach (var cmd in new[] { "qualify", "rank", "love" })
             Assert.Equal(BeatmapStatusChanger.AiStatusRefusal, await mapCommands.RunAsync(caller, [cmd]));
 
-        await repository.SetStatusAsync(10000000, RankedStatus.Ranked);
         Assert.Contains("→ pending.", await mapCommands.RunAsync(caller, ["unrank"]), StringComparison.Ordinal);
+        Assert.Contains("→ approved.", await mapCommands.RunAsync(caller, ["approve"]), StringComparison.Ordinal);
+        Assert.Equal(RankedStatus.Approved, (await repository.GetByIdAsync(10000000))!.Status);
         await repository.SetStatusAsync(10000000, RankedStatus.Qualified);
         Assert.Contains("→ pending.", await mapCommands.RunAsync(caller, ["graveyard"]), StringComparison.Ordinal);
 
@@ -370,12 +375,14 @@ public sealed class AiBeatmapDatabaseTests : OsuWebDatabaseTest, IDisposable
     }
 
     [MySqlFact]
-    public async Task StatusChanges_RefuseQualifyRankApproveAndLoveOnAiSets_WhileAllowingPendingAndGraveyard()
+    public async Task StatusChanges_RefuseQualifyRankAndLoveOnAiSets_WhileAllowingApproveForBnAndNat()
     {
         await using var tomyum = await NewTomYumContextAsync();
         var users = new OsuWebUserRepository(NewOsuWebContext());
         var nat = await users.AddAsync(NewUser("NatMember"));
+        var fullBn = await users.AddAsync(NewUser("FullBnMember"));
         await ExecuteAsync(AiBeatmapTestHelpers.Invariant($"INSERT INTO phpbb_user_group (group_id, user_id, group_leader, user_pending) SELECT group_id, {nat.Id}, 0, 0 FROM phpbb_groups WHERE identifier = 'nat'"));
+        await ExecuteAsync(AiBeatmapTestHelpers.Invariant($"INSERT INTO phpbb_user_group (group_id, user_id, group_leader, user_pending) SELECT group_id, {fullBn.Id}, 0, 0 FROM phpbb_groups WHERE identifier = 'bng'"));
 
         var (importer, repository, _) = NewImporter(tomyum, users);
         var aiSet = await importer.ImportAsync(AiBeatmapTestHelpers.Osz(("Insane", "osu_dreamer", "Original")), nat.Id);
@@ -406,35 +413,44 @@ public sealed class AiBeatmapDatabaseTests : OsuWebDatabaseTest, IDisposable
 
         var npStore = new NowPlayingStore();
         npStore.Set(nat.Id, new NowPlaying(aiMapId, aiSet.SetId, 0, Mods.None));
+        npStore.Set(fullBn.Id, new NowPlaying(aiMapId, aiSet.SetId, 0, Mods.None));
         var mapCommands = new MapCommands(
             services.GetRequiredService<IServiceScopeFactory>(),
             beatmapService,
             npStore,
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [BanchoHosts.DomainConfigKey] = "test.local" }).Build());
-        var caller = new PlayerRegistry().Add(new BanchoPresence { UserId = nat.Id, Username = nat.Username });
+        var registry = new PlayerRegistry();
+        var caller = registry.Add(new BanchoPresence { UserId = nat.Id, Username = nat.Username });
+        var bnCaller = registry.Add(new BanchoPresence { UserId = fullBn.Id, Username = fullBn.Username });
 
-        foreach (var command in new[] { "qualify", "rank", "approve", "love" })
+        foreach (var command in new[] { "qualify", "rank", "love" })
             Assert.Equal(BeatmapStatusChanger.AiStatusRefusal, await mapCommands.RunAsync(caller, [command]));
+        Assert.StartsWith("Only the NAT and admins rank directly.", await mapCommands.RunAsync(bnCaller, ["rank"]));
 
         using (var scope = services.CreateScope())
         {
             var changer = scope.ServiceProvider.GetRequiredService<BeatmapStatusChanger>();
-            foreach (var forbidden in new[] { RankedStatus.Qualified, RankedStatus.Ranked, RankedStatus.Approved, RankedStatus.Loved })
+            foreach (var forbidden in new[] { RankedStatus.Qualified, RankedStatus.Ranked, RankedStatus.Loved })
             {
                 var ex = await Assert.ThrowsAsync<BeatmapStatusException>(() => changer.ChangeAsync(aiSet.SetId, forbidden, null, nat.Id));
                 Assert.Equal(BeatmapStatusChanger.AiStatusRefusal, ex.Message);
             }
         }
 
+        // Full BNs and NAT may grant Approved status to AI-generated beatmaps (maximum status).
+        Assert.Contains("→ approved.", await mapCommands.RunAsync(bnCaller, ["approve"]), StringComparison.Ordinal);
+        Assert.Equal(RankedStatus.Approved, (await repository.GetByIdAsync(aiMapId))!.Status);
+        Assert.Equal(2, await ScalarAsync<int>(AiBeatmapTestHelpers.Invariant($"SELECT approved FROM osu_beatmapsets WHERE beatmapset_id = {aiSet.SetId}")));
+
         // Unranking / graveyarding an AI map still succeeds.
-        await repository.SetStatusAsync(aiMapId, RankedStatus.Ranked);
         Assert.Contains("→ pending.", await mapCommands.RunAsync(caller, ["unrank"]), StringComparison.Ordinal);
         await repository.SetStatusAsync(aiMapId, RankedStatus.Qualified);
         Assert.Contains("→ pending.", await mapCommands.RunAsync(caller, ["graveyard"]), StringComparison.Ordinal);
         Assert.Equal(RankedStatus.Pending, (await repository.GetByIdAsync(aiMapId))!.Status);
 
-        // Once NAT+ unmarks ai_generated on osu-web, qualifying succeeds.
+        // Once NAT+ unmarks ai_generated on osu-web, qualifying succeeds (while Full BN direct approve on human map is refused).
         await ExecuteAsync(AiBeatmapTestHelpers.Invariant($"UPDATE osu_beatmapsets SET ai_generated = 0 WHERE beatmapset_id = {aiSet.SetId}"));
+        Assert.StartsWith("Only the NAT and admins rank directly.", await mapCommands.RunAsync(bnCaller, ["approve"]));
         Assert.Contains("→ qualified.", await mapCommands.RunAsync(caller, ["qualify"]), StringComparison.Ordinal);
     }
 

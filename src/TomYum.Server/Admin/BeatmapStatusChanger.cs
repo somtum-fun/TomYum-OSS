@@ -38,8 +38,8 @@ public sealed class BeatmapStatusChanger
     /// </summary>
     public const string ClearScoresOnRankKey = "Ranking:ClearScoresOnRank";
 
-    /// <summary>Refusal shown when someone tries to qualify, rank, approve, or love an AI-generated beatmapset.</summary>
-    public const string AiStatusRefusal = "This beatmap is marked as AI-generated and cannot be qualified, ranked, or loved.";
+    /// <summary>Refusal shown when someone tries to qualify, rank, or love an AI-generated beatmapset.</summary>
+    public const string AiStatusRefusal = "This beatmap is marked as AI-generated and cannot be qualified, ranked, or loved (maximum status is Approved).";
 
     /// <summary>The statuses staff can choose, by the name the panel sends.</summary>
     public static readonly IReadOnlyDictionary<string, RankedStatus> Statuses = new Dictionary<string, RankedStatus>(StringComparer.OrdinalIgnoreCase)
@@ -95,7 +95,7 @@ public sealed class BeatmapStatusChanger
         if (set.Count == 0)
             return null;
 
-        if (status.HasLeaderboard() && await IsAiGeneratedAsync(setId, set, cancellationToken).ConfigureAwait(false))
+        if (IsForbiddenForAi(status) && await IsAiGeneratedAsync(setId, set, cancellationToken).ConfigureAwait(false))
             throw new BeatmapStatusException(AiStatusRefusal);
 
         var changed = new List<Beatmap>();
@@ -140,7 +140,7 @@ public sealed class BeatmapStatusChanger
             _beatmaps.ClearStatusOverride(beatmap.Id);
 
         var fromApi = (await _beatmaps.FetchSetAsync(setId, cancellationToken).ConfigureAwait(false)).ToDictionary(b => b.Id);
-        if (targets.Any(b => fromApi.TryGetValue(b.Id, out var api) && api.Status.HasLeaderboard())
+        if (targets.Any(b => fromApi.TryGetValue(b.Id, out var api) && IsForbiddenForAi(api.Status))
             && await IsAiGeneratedAsync(setId, set, cancellationToken).ConfigureAwait(false))
         {
             foreach (var (id, status) in overrides.Where(o => o.Status is not null))
@@ -170,6 +170,10 @@ public sealed class BeatmapStatusChanger
 
     /// <summary>Ranked or approved: the statuses whose leaderboards start empty.</summary>
     private static bool IsRanked(RankedStatus status) => status is RankedStatus.Ranked or RankedStatus.Approved;
+
+    /// <summary>AI-generated beatmaps may be Approved (at NAT/BN discretion), Pending, WIP or Graveyard, never Ranked/Qualified/Loved.</summary>
+    private static bool IsForbiddenForAi(RankedStatus status) =>
+        status is RankedStatus.Ranked or RankedStatus.Qualified or RankedStatus.Loved;
 
     private static List<Beatmap> Targets(IReadOnlyList<Beatmap> set, IReadOnlyCollection<int>? beatmapIds) =>
         beatmapIds is { Count: > 0 } ? set.Where(b => beatmapIds.Contains(b.Id)).ToList() : set.ToList();
@@ -225,7 +229,8 @@ public sealed class BeatmapStatusChanger
         return await _repository.GetBySetAsync(setId, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsAiGeneratedAsync(int setId, IReadOnlyList<Beatmap> set, CancellationToken cancellationToken)
+    /// <summary>Whether set <paramref name="setId"/> is marked as AI-generated on osu-web or on its difficulties.</summary>
+    public async Task<bool> IsAiGeneratedAsync(int setId, IReadOnlyList<Beatmap>? set = null, CancellationToken cancellationToken = default)
     {
         if (_osuWeb is not null)
         {
@@ -237,6 +242,7 @@ public sealed class BeatmapStatusChanger
             if (websiteAi is { } flagged)
                 return flagged;
         }
+        set ??= await _repository.GetBySetAsync(setId, cancellationToken).ConfigureAwait(false);
         return set.Any(b => b.Details?.AiGenerated == true);
     }
 

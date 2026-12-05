@@ -14,8 +14,9 @@ namespace TomYum.Server.Bancho;
 /// and pp for full combos at 95–100%), and <c>!map &lt;status&gt; [set|map]</c>, which sets the
 /// status of the map the caller last <c>/np</c>'d exactly like the BN panel does (same log,
 /// recalculation, website and Discord). <c>!map</c> is for the website's BN, NAT and admins; only
-/// NAT and admins rank or approve directly (BNs nominate, or qualify, and the set ranks after the
-/// qualified period), and BNs on probation (<c>bng_limited</c>) only nominate on the website.
+/// NAT and admins rank or approve human maps directly (BNs nominate, or qualify, and the set ranks
+/// after the qualified period), while full BNs and NAT+ may approve AI-generated beatmaps (their
+/// maximum status), and BNs on probation (<c>bng_limited</c>) only nominate on the website.
 /// </summary>
 public sealed class MapCommands
 {
@@ -122,8 +123,9 @@ public sealed class MapCommands
 
         using var scope = _scopes.CreateScope();
         var services = scope.ServiceProvider;
-        if (await StatusRefusalAsync(services, caller.UserId, status, cancellationToken).ConfigureAwait(false) is { } refusal)
-            return refusal;
+        // Check general !map access first; check status-specific restrictions once we know whether an approve targets an AI map.
+        if (await StatusRefusalAsync(services, caller.UserId, null, cancellationToken).ConfigureAwait(false) is { } accessRefusal)
+            return accessRefusal;
         if (services.GetService<BeatmapStatusChanger>() is not { } changer)
             return "Status changes need the website (osu-web mode).";
         if (_nowPlaying.Get(caller.UserId) is not { } np)
@@ -133,6 +135,10 @@ public sealed class MapCommands
         var setId = beatmap?.SetId ?? np.SetId;
         if (setId <= 0 || (!wholeSet && beatmap is null))
             return "I don't know that map. /np it from the song select or while playing.";
+        var allowBnApprove = status.Equals("approved", StringComparison.OrdinalIgnoreCase)
+            && await changer.IsAiGeneratedAsync(setId, null, cancellationToken).ConfigureAwait(false);
+        if (await StatusRefusalAsync(services, caller.UserId, status, cancellationToken, allowBnApprove).ConfigureAwait(false) is { } refusal)
+            return refusal;
         IReadOnlyCollection<int>? only = wholeSet ? null : [beatmap!.Id];
 
         BeatmapStatusChangeResult? result;
@@ -172,9 +178,14 @@ public sealed class MapCommands
     /// Why <paramref name="userId"/> may not set <paramref name="status"/> (the status changer's name,
     /// e.g. <c>ranked</c>, or <see cref="BeatmapStatusChanger.UnlockName"/>; null: any of the BN's), or
     /// null when they may. Administrators and developers, NAT and the website's admins may set every
-    /// status; full BNs every one but ranked and approved.
+    /// status; full BNs every one but ranked and approved (and approved as well on AI-generated sets).
     /// </summary>
-    public static async Task<string?> StatusRefusalAsync(IServiceProvider services, int userId, string? status, CancellationToken cancellationToken)
+    public static async Task<string?> StatusRefusalAsync(
+        IServiceProvider services,
+        int userId,
+        string? status,
+        CancellationToken cancellationToken,
+        bool allowBnApprove = false)
     {
         ArgumentNullException.ThrowIfNull(services);
         const string notStaff = "That command is for the Beatmap Nominators, NAT and admins.";
@@ -195,6 +206,8 @@ public sealed class MapCommands
                 ? "Probationary BNs nominate on the website: the set qualifies with enough nominations."
                 : notStaff;
         }
+        if (allowBnApprove && string.Equals(status, "approved", StringComparison.OrdinalIgnoreCase))
+            return null;
         return status is not null && RankingStatuses.Contains(status)
             ? "Only the NAT and admins rank directly. Nominate it on the website (or qualify it): it ranks after the qualified period."
             : null;
