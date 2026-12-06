@@ -280,13 +280,17 @@ def stack_caddyfile(cluster, base, me):
     lines.append("\t}")
     snippet = ("(tomyum) {\n\t# tomyum-cluster: a poll goes to the node its session token names; the rest (logins, web and\n"
                "\t# lazer endpoints) is shared out by :8090 below.\n" + "\n".join(lines) +
-               "\n\treverse_proxy {tomyum_node} {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n"
+               "\n\treverse_proxy {tomyum_node} {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n\t\theader_up -X-TomYum-Forwarded\n"
                "\t\t# A node that's gone (powered off) fails its players' polls in 2 s instead of the dial's long wait, so the\n"
                "\t\t# game logs them in again elsewhere sooner.\n\t\ttransport http {\n\t\t\tdial_timeout 2s\n\t\t}\n\t}\n}")
-    old = "(tomyum) {\n\treverse_proxy server:8080 {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n\t}\n}"
-    if base.count(old) != 1:
+    old = "(tomyum) {\n\treverse_proxy server:8080 {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n\t\theader_up -X-TomYum-Forwarded\n\t}\n}"
+    old_legacy = "(tomyum) {\n\treverse_proxy server:8080 {\n\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n\t}\n}"
+    if base.count(old) == 1:
+        text = base.replace(old, snippet)
+    elif base.count(old_legacy) == 1:
+        text = base.replace(old_legacy, snippet)
+    else:
         die("the stack Caddyfile's (tomyum) snippet isn't the one this tool knows; update stack_caddyfile()")
-    text = base.replace(old, snippet)
     if not me.main:
         m = cluster.main
         text = text.replace("osu-web:8080", f"{m.addr}:{MAIN_PORTS['osu-web'][0]}").replace("spectator:80", f"{m.addr}:{MAIN_PORTS['spectator'][0]}")
@@ -298,7 +302,7 @@ def stack_caddyfile(cluster, base, me):
              f"\treverse_proxy {upstreams} {{\n\t\tlb_policy round_robin\n\t\tlb_try_duration 3s\n\t\tlb_try_interval 250ms\n"
              "\t\thealth_uri /health\n\t\thealth_interval 5s\n\t\thealth_timeout 2s\n\t\thealth_fails 2\n"
              "\t\tfail_duration 10s\n\t\tmax_fails 5\n"
-             "\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n"
+             "\t\theader_up X-Real-IP {client_ip}\n\t\theader_up X-Forwarded-Proto https\n\t\theader_up -X-TomYum-Forwarded\n"
              "\t\ttransport http {\n\t\t\tdial_timeout 2s\n\t\t}\n\t}\n}\n")
     return text
 
@@ -530,6 +534,8 @@ def host_caddyfile(cluster, node):
 	request_header @not_cloudflare -Cf-Connecting-Ip
 	request_header @not_cloudflare -CF-IPCountry
 	request_header @not_cloudflare -CF-Connecting-IPv6
+	request_header @not_cloudflare -X-Forwarded-For
+	request_header @not_cloudflare -X-Real-IP
 	header X-Robots-Tag "noindex"
 	reverse_proxy 127.0.0.1:8880
 }}

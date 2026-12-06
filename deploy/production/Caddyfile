@@ -15,6 +15,7 @@
 	reverse_proxy server:8080 {
 		header_up X-Real-IP {client_ip}
 		header_up X-Forwarded-Proto https
+		header_up -X-TomYum-Forwarded
 	}
 }
 
@@ -72,6 +73,8 @@
 	rewrite * {args[0]}
 	reverse_proxy server:8080 {
 		header_up Host b.{$DOMAIN}
+		header_up X-Real-IP {client_ip}
+		header_up -X-TomYum-Forwarded
 	}
 }
 
