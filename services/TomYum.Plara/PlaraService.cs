@@ -73,6 +73,7 @@ public sealed class PlaraService : IDisposable
 {
     public const string HttpClientName = "plara";
     private const long MaxDllBytes = 50 * 1024 * 1024;
+    private const long MaxOsuBytes = 20 * 1024 * 1024;
     private static readonly TimeSpan CalculationTimeout = TimeSpan.FromSeconds(30);
 
     private readonly PlaraOptions _options;
@@ -248,13 +249,13 @@ public sealed class PlaraService : IDisposable
                 byte[] bytes;
                 try
                 {
-                    bytes = await _http.CreateClient(HttpClientName).GetByteArrayAsync(uri, cancellationToken).ConfigureAwait(false);
+                    bytes = await DownloadBoundedAsync(uri, MaxDllBytes, cancellationToken).ConfigureAwait(false);
                 }
                 catch (HttpRequestException ex)
                 {
                     throw new PlaraException($"Couldn't download the ruleset: {ex.Message}", retry: true);
                 }
-                if (bytes.Length > MaxDllBytes || !HashMatches(bytes, pin.Sha256))
+                if (!HashMatches(bytes, pin.Sha256))
                     throw new PlaraException("The downloaded ruleset isn't the pinned one (its SHA-256 differs).");
                 await File.WriteAllBytesAsync(path, bytes, cancellationToken).ConfigureAwait(false);
             }
@@ -308,9 +309,10 @@ public sealed class PlaraService : IDisposable
         byte[] bytes;
         try
         {
-            bytes = await _http.CreateClient(HttpClientName)
-                .GetByteArrayAsync(new Uri($"https://osu.ppy.sh/osu/{beatmapId.ToString(CultureInfo.InvariantCulture)}"), cancellationToken)
-                .ConfigureAwait(false);
+            bytes = await DownloadBoundedAsync(
+                new Uri($"https://osu.ppy.sh/osu/{beatmapId.ToString(CultureInfo.InvariantCulture)}"),
+                MaxOsuBytes,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
         {
@@ -323,6 +325,27 @@ public sealed class PlaraService : IDisposable
         await File.WriteAllBytesAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
         File.Move(temporary, path, overwrite: true);
         return bytes;
+    }
+
+    private async Task<byte[]> DownloadBoundedAsync(Uri uri, long maxBytes, CancellationToken cancellationToken)
+    {
+        using var response = await _http.CreateClient(HttpClientName)
+            .GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is { } contentLength && contentLength > maxBytes)
+            throw new PlaraException($"Download exceeds maximum allowed size ({maxBytes} bytes).");
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var output = new MemoryStream();
+        var buffer = new byte[32 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (output.Length + read > maxBytes)
+                throw new PlaraException($"Download exceeds maximum allowed size ({maxBytes} bytes).");
+            output.Write(buffer, 0, read);
+        }
+        return output.ToArray();
     }
 
     private static bool HashMatches(byte[] bytes, string sha256) =>
