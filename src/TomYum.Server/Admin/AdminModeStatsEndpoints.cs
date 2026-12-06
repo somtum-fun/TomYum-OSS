@@ -22,21 +22,32 @@ public static class AdminModeStatsEndpoints
     }
 
     internal static async Task<IResult> GetAsync(
-        int userId, int mode, IUserRepository users, TomYumDbContext db, RestrictedUsers restricted, CancellationToken cancellationToken)
+        int userId, int mode, IUserRepository users, TomYumDbContext db, RestrictedUsers restricted, CancellationToken cancellationToken, TimeProvider? time = null)
     {
         if (mode is < GameMode.RelaxOffset or > GameMode.AutopilotOffset + 3)
             return Results.BadRequest(new { error = "Only Relax (4-6) and Autopilot (8) are kept here." });
         if (await users.GetByIdAsync(userId, cancellationToken).ConfigureAwait(false) is not { } user)
             return Results.NotFound();
 
+        var now = time?.GetUtcNow() ?? DateTimeOffset.UtcNow;
         var stats = await db.UserStats.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == userId && s.Mode == mode, cancellationToken).ConfigureAwait(false)
             ?? new UserStats { UserId = userId, Mode = mode };
 
-        // Ranks by pp among players who have any, restricted ones left out.
+        // Ranks by pp among players who have any, restricted and inactive ones left out.
         var hidden = restricted.Ids.ToHashSet();
         var ranked = (await db.UserStats.AsNoTracking().Where(s => s.Mode == mode && s.Pp > 0)
                 .OrderByDescending(s => s.Pp).Select(s => s.UserId).ToListAsync(cancellationToken).ConfigureAwait(false))
             .Where(id => !hidden.Contains(id) || id == userId).ToList();
+        if (RankingInactivity.CutoffUtc(now) is { } cutoff)
+        {
+            var cutoffAt = new DateTimeOffset(cutoff, TimeSpan.Zero);
+            var active = (await db.Scores.AsNoTracking()
+                    .Where(x => x.Mode == mode && x.SubmittedAt >= cutoffAt)
+                    .Select(x => x.UserId).Distinct()
+                    .ToListAsync(cancellationToken).ConfigureAwait(false))
+                .ToHashSet();
+            ranked = ranked.Where(id => active.Contains(id)).ToList();
+        }
         int? globalRank = stats.Pp > 0 && ranked.IndexOf(userId) is >= 0 and var at ? at + 1 : null;
         int? countryRank = null;
         if (globalRank is { } place)
@@ -66,7 +77,7 @@ public static class AdminModeStatsEndpoints
 
         // The last 90 days, oldest first, 0 on days without a rank (the website's rank_history format);
         // today is the live rank.
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
         var history = await db.ModeRankHistory.AsNoTracking()
             .Where(s => s.UserId == userId && s.Mode == mode && s.Day > today.AddDays(-ModeRankHistoryJob.Days))
             .ToDictionaryAsync(s => s.Day, s => s.Rank, cancellationToken).ConfigureAwait(false);

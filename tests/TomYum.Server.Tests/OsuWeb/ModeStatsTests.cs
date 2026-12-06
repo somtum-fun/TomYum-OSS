@@ -194,6 +194,90 @@ public sealed class ModeStatsTests : OsuWebDatabaseTest
         Assert.Equal(1, json.GetProperty("rank_highest").GetProperty("rank").GetInt32());
     }
 
+    [MySqlFact]
+    public async Task RelaxStats_InactivePlayer_HasNullRanks()
+    {
+        var db = await NewTomYumContextAsync();
+        var users = new OsuWebUserRepository(NewOsuWebContext());
+        var active = await users.AddAsync(new User { Username = "Active", SafeName = "active", Email = "a@x.dev", PasswordBcrypt = "x", Country = "th" });
+        var inactive = await users.AddAsync(new User { Username = "Inactive", SafeName = "inactive", Email = "i@x.dev", PasswordBcrypt = "x", Country = "th" });
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+        db.UserStats.AddRange(
+            new UserStats { UserId = inactive.Id, Mode = 4, Pp = 500 },
+            new UserStats { UserId = active.Id, Mode = 4, Pp = 100 });
+        db.Scores.AddRange(
+            new Score { UserId = inactive.Id, BeatmapMd5 = "m1", Mode = 4, Grade = "S", Status = ScoreStatus.Best, Passed = true, SubmittedAt = now.AddDays(-60) },
+            new Score { UserId = active.Id, BeatmapMd5 = "m1", Mode = 4, Grade = "S", Status = ScoreStatus.Best, Passed = true, SubmittedAt = now.AddDays(-5) });
+        await db.SaveChangesAsync();
+
+        var previousDays = TomYum.Persistence.RankingInactivity.Days;
+        TomYum.Persistence.RankingInactivity.Days = 30;
+        try
+        {
+            var clock = new FixedClock(now);
+            var inactiveJson = await Body(await AdminModeStatsEndpoints.GetAsync(inactive.Id, 4, users, NewTomYumContext(), new RestrictedUsers(), CancellationToken.None, clock));
+            Assert.Equal(JsonValueKind.Null, inactiveJson.GetProperty("global_rank").ValueKind);
+            Assert.Equal(JsonValueKind.Null, inactiveJson.GetProperty("country_rank").ValueKind);
+            Assert.Equal(JsonValueKind.Null, inactiveJson.GetProperty("global_rank_percent").ValueKind);
+            Assert.False(inactiveJson.GetProperty("is_ranked").GetBoolean());
+
+            var activeJson = await Body(await AdminModeStatsEndpoints.GetAsync(active.Id, 4, users, NewTomYumContext(), new RestrictedUsers(), CancellationToken.None, clock));
+            Assert.Equal(1, activeJson.GetProperty("global_rank").GetInt32());
+            Assert.Equal(1, activeJson.GetProperty("country_rank").GetInt32());
+            Assert.Equal(1.0, activeJson.GetProperty("global_rank_percent").GetDouble(), 3);
+            Assert.True(activeJson.GetProperty("is_ranked").GetBoolean());
+        }
+        finally
+        {
+            TomYum.Persistence.RankingInactivity.Days = previousDays;
+        }
+    }
+
+    [MySqlFact]
+    public async Task RankHistoryJob_InactivePlayer_IsExcludedFromSnapshot()
+    {
+        var db = await NewTomYumContextAsync();
+        var users = new OsuWebUserRepository(NewOsuWebContext());
+        var active = await users.AddAsync(new User { Username = "Active", SafeName = "active", Email = "a@x.dev", PasswordBcrypt = "x", Country = "th" });
+        var inactive = await users.AddAsync(new User { Username = "Inactive", SafeName = "inactive", Email = "i@x.dev", PasswordBcrypt = "x", Country = "th" });
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+        db.UserStats.AddRange(
+            new UserStats { UserId = inactive.Id, Mode = 4, Pp = 500 },
+            new UserStats { UserId = active.Id, Mode = 4, Pp = 100 });
+        db.Scores.AddRange(
+            new Score { UserId = inactive.Id, BeatmapMd5 = "m1", Mode = 4, Grade = "S", Status = ScoreStatus.Best, Passed = true, SubmittedAt = now.AddDays(-60) },
+            new Score { UserId = active.Id, BeatmapMd5 = "m1", Mode = 4, Grade = "S", Status = ScoreStatus.Best, Passed = true, SubmittedAt = now.AddDays(-5) });
+        await db.SaveChangesAsync();
+
+        var previousDays = TomYum.Persistence.RankingInactivity.Days;
+        TomYum.Persistence.RankingInactivity.Days = 30;
+        try
+        {
+            var clock = new FixedClock(now);
+            using var services = new ServiceCollection().AddScoped(_ => NewTomYumContext()).BuildServiceProvider();
+            var job = new ModeRankHistoryJob(services.GetRequiredService<IServiceScopeFactory>(), new RestrictedUsers(), clock,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<ModeRankHistoryJob>.Instance);
+            Assert.Equal(1, await job.SnapshotAsync());
+
+            var today = DateOnly.FromDateTime(now.UtcDateTime);
+            var rows = NewTomYumContext().ModeRankHistory.Where(s => s.Mode == 4 && s.Day == today).ToList();
+            var snapshot = Assert.Single(rows);
+            Assert.Equal(active.Id, snapshot.UserId);
+            Assert.Equal(1, snapshot.Rank);
+        }
+        finally
+        {
+            TomYum.Persistence.RankingInactivity.Days = previousDays;
+        }
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private static async Task<JsonElement> Body(IResult result)
     {
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };

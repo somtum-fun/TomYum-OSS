@@ -32,7 +32,9 @@ public sealed class ModeRankHistoryJob : BackgroundService
     {
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TomYumDbContext>();
-        var today = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
+        var now = _time.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var cutoffAt = RankingInactivity.CutoffUtc(now) is { } cutoff ? new DateTimeOffset(cutoff, TimeSpan.Zero) : (DateTimeOffset?)null;
         var hidden = _restricted.Ids.ToHashSet();
         var written = 0;
 
@@ -41,6 +43,15 @@ public sealed class ModeRankHistoryJob : BackgroundService
             var ranked = (await db.UserStats.AsNoTracking().Where(s => s.Mode == mode && s.Pp > 0)
                     .OrderByDescending(s => s.Pp).Select(s => s.UserId).ToListAsync(cancellationToken).ConfigureAwait(false))
                 .Where(id => !hidden.Contains(id)).ToList();
+            if (cutoffAt is { } activeSince)
+            {
+                var active = (await db.Scores.AsNoTracking()
+                        .Where(x => x.Mode == mode && x.SubmittedAt >= activeSince)
+                        .Select(x => x.UserId).Distinct()
+                        .ToListAsync(cancellationToken).ConfigureAwait(false))
+                    .ToHashSet();
+                ranked = ranked.Where(id => active.Contains(id)).ToList();
+            }
             await db.ModeRankHistory.Where(s => s.Mode == mode && s.Day == today).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
             db.ModeRankHistory.AddRange(ranked.Select((userId, index) => new ModeRankSnapshot { UserId = userId, Mode = mode, Day = today, Rank = index + 1 }));
             written += ranked.Count;
