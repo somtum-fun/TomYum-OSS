@@ -33,7 +33,8 @@ internal sealed class HostSpectating : IHostSpectating
         if (Find(hostUserId) is not { } host || watcherUserId is <= 0 or > int.MaxValue || watcherUserId == hostUserId
             || watcherUserId == BanchoBot.UserId)
             return false;
-        if (SpectatorManager.ShownWatchers(host).Contains((int)watcherUserId))
+        // Already shown: SPECTATOR_JOINED again, in case stable dropped the first (it came before the presence was applied).
+        if (SpectatorManager.ReannounceWatcher(host, (int)watcherUserId))
             return true;
         // Watching in osu!stable too: the client already knows them as a spectator.
         if (host.Spectators.Contains((int)watcherUserId))

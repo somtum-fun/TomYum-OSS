@@ -227,8 +227,29 @@ public class BotSpectatingTests
         Assert.Equal([20L], spectating.ShownWatchers(host.UserId));
         Assert.Empty(watcher.DequeueAll());
 
-        // Shown already: nothing again.
+        // Shown already: SPECTATOR_JOINED again (stable drops the first one when it comes before the presence is applied,
+        // and then never streams), but not the presence.
         Assert.True(await spectating.ShowWatcherAsync(host.UserId, watcher.UserId));
+        Assert.Equal([(ushort)ServerPacketId.SpectatorJoined], PacketIds(host.DequeueAll()));
+    }
+
+    [Fact]
+    public void ReannounceWatcher_only_for_a_shown_watcher()
+    {
+        var (registry, _) = Registry();
+        var host = AddPlayer(registry, 10, "Host");
+
+        Assert.False(SpectatorManager.ReannounceWatcher(host, 20));
+        Assert.Empty(host.DequeueAll());
+
+        SpectatorManager.ShowWatcher(host, new BanchoPresence { UserId = 20, Username = "Watcher" });
+        host.DequeueAll();
+        Assert.True(SpectatorManager.ReannounceWatcher(host, 20));
+        Assert.Equal([(ushort)ServerPacketId.SpectatorJoined], PacketIds(host.DequeueAll()));
+
+        SpectatorManager.HideWatcher(host, 20, registry);
+        host.DequeueAll();
+        Assert.False(SpectatorManager.ReannounceWatcher(host, 20));
         Assert.Empty(host.DequeueAll());
     }
 

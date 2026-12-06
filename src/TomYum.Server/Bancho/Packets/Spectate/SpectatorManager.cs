@@ -191,6 +191,11 @@ internal static class SpectatorManager
     /// their presence (so the client can name them), then SPECTATOR_JOINED. Nothing is linked: frames come through
     /// BanchoBot, and nothing is queued for the watcher.
     /// </summary>
+    /// <remarks>
+    /// osu!(stable) applies USER_PRESENCE later, on its game thread, but handles SPECTATOR_JOINED at once on its network
+    /// thread and drops it for a user it doesn't know yet: no spectator, so it never streams. This first SPECTATOR_JOINED
+    /// usually arrives too early; <see cref="ReannounceWatcher"/> sends it again once the presence has been applied.
+    /// </remarks>
     /// <returns>True when shown now, false when they already were.</returns>
     public static bool ShowWatcher(OnlinePlayer host, BanchoPresence watcher)
     {
@@ -209,6 +214,25 @@ internal static class SpectatorManager
         host.Enqueue(SpectatorJoined(watcher.UserId));
         if (!host.IsInChannel(SpectatorChannelName))
             JoinSpectatorChannel(host, host);
+        return true;
+    }
+
+    /// <summary>
+    /// SPECTATOR_JOINED again for a watcher <see cref="ShowWatcher"/> already shows (see its remarks): stable ignores a
+    /// repeat for a spectator it already lists, and starts streaming on the first one that names a user it knows.
+    /// </summary>
+    /// <returns>True when sent (the watcher is shown).</returns>
+    public static bool ReannounceWatcher(OnlinePlayer host, int watcherUserId)
+    {
+        if (host.GetState<HashSet<int>>(ShownWatchersKey) is not { } shown)
+            return false;
+        lock (shown)
+        {
+            if (!shown.Contains(watcherUserId))
+                return false;
+        }
+
+        host.Enqueue(SpectatorJoined(watcherUserId));
         return true;
     }
 
