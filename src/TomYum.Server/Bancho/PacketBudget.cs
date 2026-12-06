@@ -49,7 +49,7 @@ public sealed class PacketBudget
         // The spectated player and their other spectators are told.
         [ClientPacketId.StartSpectating] = ("spectating", 100),
         [ClientPacketId.StopSpectating] = ("spectating", 100),
-        [ClientPacketId.SpectateFrames] = ("spectate-frames", 80),
+        [ClientPacketId.SpectateFrames] = ("spectate-frames", 400),
     }.ToFrozenDictionary();
 
     private readonly Dictionary<string, RateLimit> _buckets = new(StringComparer.Ordinal);

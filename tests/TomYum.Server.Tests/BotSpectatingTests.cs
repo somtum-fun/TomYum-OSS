@@ -313,4 +313,63 @@ public class BotSpectatingTests
         spectating.HideWatcher(host.UserId, 30);
         Assert.DoesNotContain((ushort)ServerPacketId.UserLogout, PacketIds(host.DequeueAll())); // still online in stable
     }
+
+    [Fact]
+    public async Task AttachBotQuietly_hides_previously_loud_bot_once_watcher_is_shown()
+    {
+        var (registry, _) = Registry();
+        var host = AddPlayer(registry, 10, "Host");
+        AddPlayer(registry, 20, "LazerWatcher");
+        var spectating = new HostSpectating(registry);
+
+        // Bot was initially shown loudly (e.g. before watchers key arrived or after a reconnect).
+        Assert.True(spectating.AttachBot(host.UserId));
+        Assert.Contains((ushort)ServerPacketId.SpectatorJoined, PacketIds(host.DequeueAll()));
+
+        // Watcher arrives -> ShowWatcherAsync + AttachBotQuietly transitions BanchoBot from loud to quiet.
+        Assert.True(await spectating.ShowWatcherAsync(host.UserId, 20));
+        Assert.True(spectating.AttachBotQuietly(host.UserId));
+
+        var packets = host.DequeueAll();
+        var ids = PacketIds(packets);
+        Assert.Contains((ushort)ServerPacketId.UserPresence, ids);
+        Assert.Contains((ushort)ServerPacketId.UserStats, ids);
+        Assert.Contains((ushort)ServerPacketId.SpectatorJoined, ids);
+        Assert.Contains((ushort)ServerPacketId.SpectatorLeft, ids); // BanchoBot left the visible spectator list
+
+        // Detaching now leaves quietly (no duplicate SpectatorLeft for BanchoBot).
+        Assert.True(spectating.DetachBot(host.UserId));
+        Assert.DoesNotContain((ushort)ServerPacketId.SpectatorLeft, PacketIds(host.DequeueAll()));
+    }
+
+    [Fact]
+    public async Task Lazer_only_watcher_resolves_from_user_repository_when_not_on_stable()
+    {
+        var (registry, _) = Registry();
+        var host = AddPlayer(registry, 10, "Host");
+
+        var users = new InMemoryUserRepository();
+        await users.AddAsync(new TomYum.Domain.Entities.User
+        {
+            Id = 524,
+            Username = "lazer_only_user",
+            SafeName = "lazer_only_user",
+            Email = "lazer@example.com",
+            PasswordBcrypt = "x",
+            Country = "th",
+            Privileges = TomYum.Domain.Enums.UserPrivileges.Normal,
+        });
+
+        var services = new ServiceCollection()
+            .AddSingleton<TomYum.Domain.Repositories.IUserRepository>(users)
+            .BuildServiceProvider();
+        var spectating = new HostSpectating(registry, services.GetRequiredService<IServiceScopeFactory>());
+
+        Assert.True(await spectating.ShowWatcherAsync(host.UserId, 524));
+        var ids = PacketIds(host.DequeueAll());
+        Assert.Contains((ushort)ServerPacketId.UserPresence, ids);
+        Assert.Contains((ushort)ServerPacketId.UserStats, ids);
+        Assert.Single(ids, id => id == (ushort)ServerPacketId.SpectatorJoined);
+        Assert.Equal([524L], spectating.ShownWatchers(host.UserId));
+    }
 }

@@ -158,12 +158,24 @@ internal static class SpectatorManager
     /// <summary>
     /// <see cref="AttachBot"/> without telling anyone: the link is recorded (frames reach plugins) but the host's client
     /// isn't told BanchoBot joined. For a plugin that shows who really watches (<see cref="ShowWatcher"/>) instead.
+    /// If BanchoBot was previously shown loudly while real watchers are now shown, BanchoBot steps back quietly.
     /// </summary>
     /// <returns>True when it was added, false when it was already watching.</returns>
-    public static bool AttachBotQuietly(OnlinePlayer host)
+    public static bool AttachBotQuietly(OnlinePlayer host, PlayerRegistry? registry = null)
     {
         if (!host.AddSpectator(BanchoBot.UserId))
+        {
+            if (!host.GetState<bool>(QuietBotKey) && ShownWatchers(host).Length > 0)
+            {
+                host.SetState(QuietBotKey, true);
+                if (registry is not null)
+                    SendToSpectators(host, FellowSpectatorLeft(BanchoBot.UserId), registry);
+                host.Enqueue(SpectatorLeft(BanchoBot.UserId));
+            }
+
             return false;
+        }
+
         host.SetState(QuietBotKey, true);
         return true;
     }
@@ -190,10 +202,13 @@ internal static class SpectatorManager
         }
 
         host.SetState(ShownWatchersKey, shown);
-        var writer = new BanchoPacketWriter(128);
+        var writer = new BanchoPacketWriter(256);
         LoginResponseBuilder.WritePresence(writer, watcher);
+        LoginResponseBuilder.WriteStats(writer, watcher);
         host.Enqueue(writer.ToArray());
         host.Enqueue(SpectatorJoined(watcher.UserId));
+        if (!host.IsInChannel(SpectatorChannelName))
+            JoinSpectatorChannel(host, host);
         return true;
     }
 
@@ -223,6 +238,11 @@ internal static class SpectatorManager
         {
             host.SetState(QuietBotKey, false);
             host.Enqueue(SpectatorJoined(BanchoBot.UserId));
+        }
+        else if (last && host.SpectatorCount == 0 && host.IsInChannel(SpectatorChannelName))
+        {
+            LeaveSpectatorChannel(host, host);
+            host.SpectatorChannel.Locked = false;
         }
 
         return true;

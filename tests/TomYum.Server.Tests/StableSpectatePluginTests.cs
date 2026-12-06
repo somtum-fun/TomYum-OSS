@@ -189,6 +189,63 @@ public class StableSpectatePluginTests
         }
     }
 
+    [Fact]
+    public async Task Paused_status_counts_as_playing_and_passed_submission_publishes_fallback_action()
+    {
+        var store = new FakeRedisStore();
+        store.Strings["tomyum:stable-spectate:watched"] = "[10]";
+        store.Strings["tomyum:stable-spectate:watchers"] = "{\"10\":[524]}";
+        var (root, plugin, loader) = await LoadRealPluginAsync();
+        try
+        {
+            // Action = 10 is Paused in osu!(stable).
+            var view = new FakePlayerView([
+                new PluginPlayerInfo(10, "lily", 1, 10, "Map A", "md5a", 7777, 8, 0, "b20261118.1", "stable"),
+            ]);
+            var spec = new FakeSpectating();
+            var events = new Events();
+
+            await plugin.InitializeAsync(new Context(new Logger(), events, view, spec, store.Multiplexer, intervalSeconds: 60));
+            await InvokeTickAsync(plugin);
+
+            using (var playersDoc = JsonDocument.Parse(store.Strings["tomyum:stable-spectate:players"]))
+            {
+                Assert.True(playersDoc.RootElement.GetProperty("10").GetProperty("Playing").GetBoolean());
+            }
+            Assert.Equal(1, spec.QuietAttachCalls);
+            Assert.Equal(0, spec.LoudAttachCalls);
+
+            await events.PublishAsync(new ScoreSubmittedEvent(
+                ScoreId: 999,
+                UserId: 10,
+                BeatmapId: 7777,
+                BeatmapSetId: 1111,
+                BeatmapMd5: "md5a",
+                GameMode: 0,
+                Mods: 8,
+                Accuracy: 0.99,
+                TotalScore: 1234567,
+                MaxCombo: 450,
+                Misses: 1,
+                Grade: "A",
+                Pp: 300,
+                Passed: true,
+                ClientVersion: "b20261118.1"));
+
+            var published = Assert.Single(store.Published);
+            using var msgDoc = JsonDocument.Parse(published.Message);
+            Assert.Equal(9, msgDoc.RootElement.GetProperty("Action").GetInt32());
+            Assert.Equal(1234567L, msgDoc.RootElement.GetProperty("Score").GetProperty("TotalScore").GetInt64());
+
+            await plugin.ShutdownAsync();
+        }
+        finally
+        {
+            await loader.UnloadAsync(plugin);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static Task InvokeTickAsync(IPlugin plugin)
     {
         var tick = plugin.GetType().GetMethod("TickAsync", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
@@ -377,23 +434,43 @@ public class StableSpectatePluginTests
     private sealed class FakeSpectating : IHostSpectating
     {
         private readonly HashSet<long> _botWatching = new();
+        private readonly Dictionary<long, HashSet<long>> _shown = new();
+
+        public int LoudAttachCalls { get; private set; }
+
+        public int QuietAttachCalls { get; private set; }
 
         public string BotName => "LimeBot";
 
-        public bool AttachBot(long hostUserId) => _botWatching.Add(hostUserId);
+        public bool AttachBot(long hostUserId)
+        {
+            LoudAttachCalls++;
+            return _botWatching.Add(hostUserId);
+        }
 
-        public bool AttachBotQuietly(long hostUserId) => _botWatching.Add(hostUserId);
+        public bool AttachBotQuietly(long hostUserId)
+        {
+            QuietAttachCalls++;
+            return _botWatching.Add(hostUserId);
+        }
 
         public bool DetachBot(long hostUserId) => _botWatching.Remove(hostUserId);
 
         public bool IsBotWatching(long hostUserId) => _botWatching.Contains(hostUserId);
 
-        public Task<bool> ShowWatcherAsync(long hostUserId, long watcherUserId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
+        public Task<bool> ShowWatcherAsync(long hostUserId, long watcherUserId, CancellationToken cancellationToken = default)
+        {
+            if (!_shown.TryGetValue(hostUserId, out var set))
+                _shown[hostUserId] = set = new HashSet<long>();
+            set.Add(watcherUserId);
+            return Task.FromResult(true);
+        }
 
-        public bool HideWatcher(long hostUserId, long watcherUserId) => true;
+        public bool HideWatcher(long hostUserId, long watcherUserId) =>
+            _shown.TryGetValue(hostUserId, out var set) && set.Remove(watcherUserId);
 
-        public IReadOnlyCollection<long> ShownWatchers(long hostUserId) => Array.Empty<long>();
+        public IReadOnlyCollection<long> ShownWatchers(long hostUserId) =>
+            _shown.TryGetValue(hostUserId, out var set) ? set.ToArray() : Array.Empty<long>();
     }
 
     private sealed class FakeRedisStore

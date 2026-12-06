@@ -24,7 +24,7 @@ internal sealed class HostSpectating : IHostSpectating
     {
         if (Find(hostUserId) is not { } host)
             return false;
-        SpectatorManager.AttachBotQuietly(host);
+        SpectatorManager.AttachBotQuietly(host, _players);
         return true;
     }
 

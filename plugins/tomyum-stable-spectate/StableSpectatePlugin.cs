@@ -51,14 +51,21 @@ public sealed class StableSpectatePlugin : IPlugin
     /// <summary>The pub/sub channel frame bundles go out on.</summary>
     public const string FramesChannel = "tomyum:stable-spectate:frames";
 
+    /// <summary>Pub/sub channel pulsed by the spectator server when watchers change so the bot attaches immediately.</summary>
+    public const string WakeChannel = "tomyum:stable-spectate:wake";
+
     private const byte Playing = 2;
+    private const byte Paused = 10;
     private const byte Multiplaying = 12;
+    private const byte PassedSubmittedAction = 9;
     private const long NodeStaleMs = 12_000;
 
     private readonly string _nodeId;
     private readonly List<IDisposable> _registrations = new();
     private readonly ConcurrentDictionary<long, byte> _attachedByUs = new();
     private readonly ConcurrentDictionary<long, (long BeatmapId, int Mode, uint Mods)> _lastPlay = new();
+    private readonly SemaphoreSlim _tickLock = new(1, 1);
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private volatile HashSet<long> _watched = new();
     private IPluginLogger? _logger;
     private IHostPlayerView? _players;
@@ -86,7 +93,7 @@ public sealed class StableSpectatePlugin : IPlugin
     public PluginManifest Manifest { get; } = new(
         Id: "tomyum.stable-spectate",
         Name: "Stable spectate (experimental)",
-        Version: "0.2.0",
+        Version: "0.2.1",
         Authors: "Phapoom Saksri",
         Description: "TumThai (osu!lazer) players see and watch osu!(stable) players (TumThai's \"Show osu!(stable) players\"), through tomyum-spectator across one or multiple game/spectator nodes.");
 
@@ -114,10 +121,34 @@ public sealed class StableSpectatePlugin : IPlugin
         }
 
         _registrations.Add(context.Events.Subscribe<SpectateFrameEvent>(OnFrameAsync));
+        _registrations.Add(context.Events.Subscribe<ScoreSubmittedEvent>(OnScoreSubmittedAsync));
+        try
+        {
+            _redis.GetSubscriber().Subscribe(RedisChannel.Literal(WakeChannel), (_, _) => SignalWake());
+        }
+        catch (Exception ex) when (ex is RedisException or NotSupportedException)
+        {
+        }
+
         _cts = new CancellationTokenSource();
         _loop = Task.Run(() => LoopAsync(_cts.Token), CancellationToken.None);
         _logger.Info($"{Manifest.Id}: on (experimental, node={_nodeId}).");
         return Task.CompletedTask;
+    }
+
+    private void SignalWake()
+    {
+        try
+        {
+            if (_wake.CurrentCount == 0)
+                _wake.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     /// <inheritdoc/>
@@ -151,6 +182,14 @@ public sealed class StableSpectatePlugin : IPlugin
 
         if (_redis is not null)
         {
+            try
+            {
+                await _redis.GetSubscriber().UnsubscribeAsync(RedisChannel.Literal(WakeChannel)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is RedisException or NotSupportedException)
+            {
+            }
+
             try
             {
                 var db = _redis.GetDatabase();
@@ -213,6 +252,30 @@ public sealed class StableSpectatePlugin : IPlugin
         return _redis.GetSubscriber().PublishAsync(RedisChannel.Literal(FramesChannel), message, CommandFlags.FireAndForget);
     }
 
+    /// <summary>Fallback pass notification from osu!(stable) score submission when the final completion bundle had no score or was skipped.</summary>
+    internal Task OnScoreSubmittedAsync(ScoreSubmittedEvent e, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (_redis is null || !e.Passed || !_watched.Contains(e.UserId))
+            return Task.CompletedTask;
+
+        var beatmapId = e.BeatmapId > 0
+            ? e.BeatmapId
+            : (_lastPlay.TryGetValue(e.UserId, out var prev) ? prev.BeatmapId : 0);
+        if (beatmapId <= 0)
+            return Task.CompletedTask;
+
+        var message = JsonSerializer.Serialize(new FramesMessage(
+            UserId: e.UserId,
+            BeatmapId: beatmapId,
+            Mode: e.GameMode % 4,
+            Mods: e.Mods,
+            Action: PassedSubmittedAction,
+            Frames: Array.Empty<float[]>(),
+            Score: new StableScore(0, 0, 0, 0, 0, e.Misses, e.TotalScore, e.MaxCombo, e.MaxCombo)));
+        return _redis.GetSubscriber().PublishAsync(RedisChannel.Literal(FramesChannel), message, CommandFlags.FireAndForget);
+    }
+
     private async Task LoopAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -231,11 +294,24 @@ public sealed class StableSpectatePlugin : IPlugin
                 _failing = true;
             }
 
-            await Task.Delay(_interval, cancellationToken).ConfigureAwait(false);
+            await _wake.WaitAsync(_interval, cancellationToken).ConfigureAwait(false);
         }
     }
 
     internal async Task TickAsync(CancellationToken cancellationToken)
+    {
+        await _tickLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await TickCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _tickLock.Release();
+        }
+    }
+
+    private async Task TickCoreAsync(CancellationToken cancellationToken)
     {
         var db = _redis!.GetDatabase();
         var bot = _spectating!.BotName;
@@ -284,31 +360,36 @@ public sealed class StableSpectatePlugin : IPlugin
 
         foreach (var userId in watched)
         {
-            // The player sees who watches them from lazer (a spectator server without the watchers key: nobody).
+            // Show new lazer watchers before hiding stale ones so the shown set never dips to zero during a swap/reconnect.
             var want = watchers.TryGetValue(userId.ToString(CultureInfo.InvariantCulture), out var ids)
                 ? ids.Where(id => id > 0 && id != userId).ToHashSet()
                 : new HashSet<long>();
-            foreach (var id in _spectating!.ShownWatchers(userId).Where(id => !want.Contains(id)).ToList())
-                _spectating.HideWatcher(userId, id);
             var shown = false;
             foreach (var id in want)
-                shown |= await _spectating.ShowWatcherAsync(userId, id, cancellationToken).ConfigureAwait(false);
+                shown |= await _spectating!.ShowWatcherAsync(userId, id, cancellationToken).ConfigureAwait(false);
+            foreach (var id in _spectating!.ShownWatchers(userId).Where(id => !want.Contains(id)).ToList())
+                _spectating.HideWatcher(userId, id);
 
             // Watched by someone on lazer: the bot spectates them (again, if osu!dan detached it), quietly when someone
-            // is shown in its place.
-            if (!_spectating.IsBotWatching(userId) && (shown ? _spectating.AttachBotQuietly(userId) : _spectating.AttachBot(userId)))
-                _attachedByUs[userId] = 0;
-            else if (!shown)
-                _spectating.AttachBot(userId); // watching quietly with nobody shown any more: the player is told
+            // is shown in its place (and stepping back quietly if BanchoBot was previously loud).
+            if (shown)
+            {
+                if (!_spectating.IsBotWatching(userId) && _spectating.AttachBotQuietly(userId))
+                    _attachedByUs[userId] = 0;
+                else
+                    _spectating.AttachBotQuietly(userId);
+            }
+            else
+            {
+                if (!_spectating.IsBotWatching(userId) && _spectating.AttachBot(userId))
+                    _attachedByUs[userId] = 0;
+                else
+                    _spectating.AttachBot(userId); // watching quietly with nobody shown any more: the player is told
+            }
         }
 
-        // Nobody on lazer watches them any more: nobody shown.
-        foreach (var player in online.Where(p => !watched.Contains(p.UserId)))
-        {
-            foreach (var id in _spectating!.ShownWatchers(player.UserId).ToList())
-                _spectating.HideWatcher(player.UserId, id);
-        }
-
+        // Detach the quiet bot BEFORE hiding watchers when nobody on lazer watches them any more, so HideWatcher
+        // does not promote the quiet bot into a visible BanchoBot spectator.
         foreach (var userId in _attachedByUs.Keys)
         {
             if (watched.Contains(userId))
@@ -326,6 +407,13 @@ public sealed class StableSpectatePlugin : IPlugin
                 _spectating!.DetachBot(userId);
                 _attachedByUs.TryRemove(userId, out _);
             }
+        }
+
+        // Nobody on lazer watches them any more: nobody shown.
+        foreach (var player in online.Where(p => !watched.Contains(p.UserId)))
+        {
+            foreach (var id in _spectating!.ShownWatchers(player.UserId).ToList())
+                _spectating.HideWatcher(player.UserId, id);
         }
     }
 
@@ -386,7 +474,7 @@ public sealed class StableSpectatePlugin : IPlugin
         return result;
     }
 
-    private static bool IsPlaying(byte action) => action is Playing or Multiplaying;
+    private static bool IsPlaying(byte action) => action is Playing or Paused or Multiplaying;
 
     /// <summary>Per-node snapshot stored inside <see cref="NodesKey"/>.</summary>
     internal sealed record NodeSnapshot(long AtUnixMs, Dictionary<string, PlayerEntry> Players);

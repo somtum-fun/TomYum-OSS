@@ -1,7 +1,7 @@
 {
   "id": "tomyum.stable-spectate",
   "name": "Stable spectate (experimental)",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "authors": "Phapoom Saksri",
   "description": "TumThai (osu!lazer) players see and watch osu!(stable) players (TumThai's \"Show osu!(stable) players\"), through tomyum-spectator across one or multiple game/spectator nodes.",
   "entryPoint": "StableSpectatePlugin"
