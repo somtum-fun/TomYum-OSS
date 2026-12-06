@@ -132,7 +132,7 @@ async fn calc(
     State(state): State<AppState>,
     Json(req): Json<PpRequest>,
 ) -> Result<Json<PpResponse>, (StatusCode, String)> {
-    match compute(&state, &req).await {
+    match compute(&state, &req).await.and_then(finite) {
         Ok(resp) => Ok(Json(resp)),
         // Return 5xx (not 200 + pp:0) so the TomYum client can fall back to another backend
         // instead of silently recording 0 pp for a transient sidecar-side failure.
@@ -140,6 +140,16 @@ async fn calc(
             tracing::warn!("pp calc failed for beatmap {}: {}", req.beatmap_id, e);
             Err((StatusCode::INTERNAL_SERVER_ERROR, e))
         }
+    }
+}
+
+/// A NaN/infinite pp or star rating is a failed calc: serde_json would write it as `null`, which the TomYum client
+/// can't read. Failing it (5xx) sends the client to its fallback backend and logs the beatmap here.
+fn finite(resp: PpResponse) -> Result<PpResponse, String> {
+    if resp.pp.is_finite() && resp.star_rating.is_finite() {
+        Ok(resp)
+    } else {
+        Err(format!("not a finite result (pp {}, stars {})", resp.pp, resp.star_rating))
     }
 }
 
@@ -313,6 +323,16 @@ mod tests {
         assert_eq!(custom_rate(RX | HALF_TIME, Some(0.75)), None); // usual HT
         assert_eq!(custom_rate(RX | HR, Some(1.2)), None); // no rate mod
         assert_eq!(custom_rate(RX | DOUBLE_TIME, Some(f64::NAN)), None);
+    }
+
+    #[test]
+    fn a_nan_or_infinite_result_is_a_failure_not_null() {
+        let resp = |pp: f64, star_rating: f64| PpResponse { pp, star_rating, clock_rate: None };
+        assert!(finite(resp(123.4, 5.6)).is_ok());
+        assert!(finite(resp(0.0, 0.0)).is_ok());
+        assert!(finite(resp(f64::NAN, 5.6)).is_err());
+        assert!(finite(resp(f64::INFINITY, 5.6)).is_err());
+        assert!(finite(resp(123.4, f64::NAN)).is_err());
     }
 
     #[test]
