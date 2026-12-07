@@ -28,7 +28,7 @@ osu! client / browser ──https──> Caddy (Windows) ──> localhost:8080 
 
 ```bash
 mkdir -p ~/src && cd ~/src
-git clone https://github.com/somtum-fun/osu-web-tomyum.git
+git clone https://github.com/somtum-fun/osu-web-tomyum.git osu-web
 cd osu-web
 NGINX_PORT=8180 bin/docker_dev.sh -d     # first run builds images and installs deps: takes a while
 ```
@@ -74,7 +74,7 @@ Check <http://localhost:8180> shows the osu-web front page.
 ```bash
 cd ~/src
 git clone https://github.com/somtum-fun/TomYum-OSS.git
-cd TomYum
+cd TomYum-OSS
 cp config/.env.example config/.env
 ```
 
@@ -111,7 +111,7 @@ Because the compose file runs TomYum in `Development`, it creates a test account
 ## 3. Caddy (HTTPS)
 
 Copy `deploy/caddy/Caddyfile.local` somewhere on Windows (from WSL it's at
-`\\wsl$\Ubuntu\home\<you>\src\TomYum\deploy\caddy\Caddyfile.local`), then in PowerShell:
+`\\wsl$\Ubuntu\home\<you>\src\TomYum-OSS\deploy\caddy\Caddyfile.local`), then in PowerShell:
 
 ```powershell
 .\caddy.exe trust                                 # once, as administrator: trust Caddy's local CA
