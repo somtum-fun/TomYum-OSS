@@ -391,6 +391,9 @@ def node_compose(cluster, node):
     env["TOMYUM_CLUSTER__ENABLED"] = "true"
     env["TOMYUM_CLUSTER__NODEID"] = node.name
     env["TOMYUM_CLUSTER__INTERNALURL"] = f"http://{node.addr}:{NODE_SERVER_PORT}"
+    # The Discord Gateway and database watchers run on the main node; other nodes mount tomyum-discord without a bot
+    # token so in-game `!link` works on every node through Redis without connecting a second bot session.
+    env.pop("TOMYUM_DISCORD__TOKEN", None)
     # The main node's services, by the names the settings use.
     s["extra_hosts"] = {h: m.addr for h in ("db", "redis", "osu-web", "pp-sidecar")}
     if cluster.workers:
