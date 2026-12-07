@@ -5,6 +5,23 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 
 ## Unreleased
 
+## 1.5.0 (2026-12-07)
+
+### Added
+- **AI-generated beatmap handling:** automatic detection on custom beatmap uploads (`AiMapDetector`), blocking `Qualified`/`Ranked`/`Loved` across `!map`, staff status changes, and `/_admin`, allowing `Approved` for NAT/full BNs, and hiding AI-marked sets in `/web/osu-search.php` unless opted in.
+- **Relax/Autopilot boards & rankings:** `BoardPp` migration and backfill so Loved and Qualified boards rank by pp (shown without awarding profile pp), `rankChange` against 30 days ago on Relax/Autopilot rankings, and ranking inactivity cutoff applied to mode stats and rank history snapshots.
+- **Beatmaps & stats:** imported beatmaps preserve osu!'s explicit-content (NSFW) flag with one-off backfill; `POST /_admin/stats/backfill` fills play count, total score, and ranked score for players imported with pp only; `ClientVerification:LegacyVerifyUrl` lets pre-2016 builds use a classic verification page.
+- **`deploy/cluster` & `deploy/gateway`:** `tomyum-cluster images` and `rework` commands, `deploy --image`, secondary-node `tomyum-discord` mount without a bot token, `pp-updater` cluster guidance, and gateway TCP bancho ports (`13380-13384`).
+
+### Changed
+- **Performance library:** updated `ppy.osu.Game` from `2026.1026.0` to `2026.1204.0` and `score-processor` to `0ac4100`.
+- **Production compose & proxy hardening:** isolated `osu-web` cache on Redis DB 1 so `cache:clear` preserves sessions, hardened Caddy proxy headers and `osu-web` cookie/camo defaults, and added `PerformanceIndexes` database migration.
+
+### Fixed
+- **Live stable-to-lazer spectating (`tomyum.stable-spectate` 0.2.0 / 0.2.1):** multi-node cluster merge, end-of-play beatmap preservation, hiding loud BanchoBot when a real lazer watcher joins, immediate Redis wake, pause/pass tracking, and re-announcing lazer watchers until stable registers them.
+- **Security & stability hardening:** fixed `LegacyPackets` integer overflow, `PasswordGuesses` cross-IP spray accounting, `.osz` streaming unpack size caps, `/web/osu-search.php` page clamp, failed-play score cap, `PacketBudget` for `SpectateFrames`, `GatewayLink`/`IrcSession` IP propagation + 45s registration timeout + private `#mp_` match guards, `HostPlayerView` restricted filter, chunked plugin HTTP bodies, and `TomYum.Plara` outbound download/SSRF guards + optional API key.
+- **Beatmap mirror & pp sidecar:** fetch set metadata (`/api/v2/s/{id}`) when mirror `/b` or `/md5` omits the nested `set` object, cap leaderboard beatmap lookups at 15s, return clean 404 when `.osu` files are missing, return 5xx from `pp-sidecar` on NaN/infinite results instead of null JSON, and add Touch Device fallback detection for close-circle maps.
+
 ## 1.4.0 (2026-12-01)
 
 ### Added

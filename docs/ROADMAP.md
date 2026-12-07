@@ -1,6 +1,6 @@
 # TomYum Roadmap
 
-_Last updated: 2026-12-01 (version 1.0.0)._ .NET 10; used in production for stable, lazer and the website.
+_Last updated: 2026-12-07 (version 1.5.0)._ .NET 10; used in production for stable, lazer and the website.
 
 `0.5.0` is the first **stable** release. `0.6.0` to `1.0.0` are small fixes and growing up:
 scaling, object storage, Kubernetes, and a core generic enough for anyone's server. How each feature
@@ -55,6 +55,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · ⏸ deferred by decisio
 - `1.4.0` (2026-12-01): cluster mode works across nodes in the game too (chat, spectating, multiplayer; 1.3.0's handlers
   stayed per node), one-script node joins (`deploy/cluster/join.sh`), the k8s manifest starts as shipped, and a
   `PlayerLogoutEvent` for plugins. Checked on k3s (3 nodes) and with `deploy/cluster-test`.
+- `1.5.0` (2026-12-07): `ppy.osu.Game` `2026.1204.0` pp update, AI-generated beatmap detection and BN/NAT handling,
+  Relax/Autopilot `BoardPp` and `rankChange`, `tomyum.stable-spectate` 0.2.1 cluster/live-frame fixes, `PerformanceIndexes`
+  and security/proxy/IRC/Pla-ra hardening, `deploy/cluster` `images`/`rework` commands, and Redis DB 1 cache isolation.
 - `1.2.0` (2026-12-01): plugins can end a stable session (and refuse that build for an hour) and see each player's
   client; plugin routes know lazer players; sign-up routing and new-device wording fixes.
 - `1.1.0` (2026-12-01): object storage (S3-compatible and Azure Blob), custom medals, an update check against GitHub
