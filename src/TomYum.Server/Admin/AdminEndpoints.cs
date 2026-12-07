@@ -62,6 +62,7 @@ public static class AdminEndpoints
         admin.MapMenuBanners();
         admin.MapPackAdmin();
         admin.MapModeStats();
+        admin.MapStatsBackfill();
         admin.MapModeScores();
         admin.MapModeRankings();
         admin.MapPpIfRanked();
