@@ -279,7 +279,9 @@ def update_vanilla(job: Job) -> None:
     csproj_before, dockerfile_before = PERFORMANCE_CSPROJ.read_text(), PROCESSOR_DOCKERFILE.read_text()
     try:
         PERFORMANCE_CSPROJ.write_text(re.sub(r'(ppy\.osu\.Game\.Rulesets\.\w+" Version=")[^"]+(")', rf"\g<1>{latest}\g<2>", csproj_before))
-        PROCESSOR_DOCKERFILE.write_text(re.sub(r"^ARG PROCESSOR_REF=\S+", f"ARG PROCESSOR_REF={latest_ref}", dockerfile_before, flags=re.M))
+        updated_dockerfile = re.sub(r"^ARG PROCESSOR_REF=\S+", f"ARG PROCESSOR_REF={latest_ref}", dockerfile_before, flags=re.M)
+        updated_dockerfile = re.sub(r"^ARG OSU_GAME_VERSION=\S+", f"ARG OSU_GAME_VERSION={latest}", updated_dockerfile, flags=re.M)
+        PROCESSOR_DOCKERFILE.write_text(updated_dockerfile)
         job.step("Building TomYum (checking it compiles with the new pp)")
         run(["dotnet", "build", "-c", "Release", "src/TomYum.Server"], cwd=TOMYUM_DIR, as_user=True, timeout=1800)
         job.step("Building the server and the score processor images")

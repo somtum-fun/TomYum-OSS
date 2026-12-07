@@ -5,10 +5,10 @@
 # wait for TomYum's import before they're processed (TomYumRelaxWait.cs). See docs/lazer.md.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build-env
 ARG PROCESSOR_REPO=https://github.com/ppy/osu-queue-score-statistics
-ARG PROCESSOR_REF=d357bb0f03f2a1d93f3d84b59662b197975e64f0
+ARG PROCESSOR_REF=0ac4100021dc04fcd3810aed4771ed65e2021cdd
 # The game packages, pinned: the server and the players' lazer clients should move to a new release together. ppy's
 # processor may be on a newer one (2026.1124.0 changes the legacy max-score estimate, dac23f461e).
-ARG OSU_GAME_VERSION=2026.1026.0
+ARG OSU_GAME_VERSION=2026.1204.0
 RUN git clone "$PROCESSOR_REPO" /src && git -C /src checkout "$PROCESSOR_REF" \
     && find /src -name '*.csproj' -exec sed -i -E "s/(Include=\"ppy\.osu\.Game(\.Rulesets\.[A-Za-z]+)?\" Version=\")[^\"]+\"/\1$OSU_GAME_VERSION\"/" {} + \
     && grep -q "Include=\"ppy.osu.Game\" Version=\"$OSU_GAME_VERSION\"" /src/osu.Server.Queues.ScoreStatisticsProcessor/osu.Server.Queues.ScoreStatisticsProcessor.csproj
