@@ -64,7 +64,7 @@ public class OsuFileCacheTests
             var cache = new OsuFileCache(dir, new HttpClient(handler), NullLogger<OsuFileCache>.Instance);
 
             await Assert.ThrowsAsync<HttpRequestException>(() => cache.GetAsync(999_999_999));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => cache.GetAsync(999_999_999));
+            await Assert.ThrowsAsync<OsuFileMissingException>(() => cache.GetAsync(999_999_999));
             Assert.Equal(1, handler.Asked);
             Assert.Empty(Directory.GetFiles(dir));
 
@@ -150,6 +150,33 @@ public class OsuFileCacheTests
             cache.Prune();
 
             Assert.True(File.Exists(Path.Combine(dir, "100.osu")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private sealed class EmptyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
+    }
+
+    [Fact]
+    public async Task An_empty_download_is_a_missing_map_not_a_fault()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tomyum-osucache-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cache = new OsuFileCache(dir, new HttpClient(new EmptyHandler()), NullLogger<OsuFileCache>.Instance);
+
+            var first = await Assert.ThrowsAsync<OsuFileMissingException>(() => cache.GetAsync(4_242_424));
+            Assert.Equal(4_242_424, first.BeatmapId);
+            // Remembered: asked again soon, the same kind of answer without a download.
+            await Assert.ThrowsAsync<OsuFileMissingException>(() => cache.GetAsync(4_242_424));
+            Assert.Empty(Directory.GetFiles(dir));
         }
         finally
         {

@@ -96,7 +96,7 @@ public sealed class OsuFileCache
         }
 
         if (_missing.TryGetValue(beatmapId, out var until) && until > DateTimeOffset.UtcNow)
-            throw new InvalidOperationException($"osu.ppy.sh didn't have beatmap {beatmapId} a moment ago.");
+            throw new OsuFileMissingException(beatmapId, $"osu.ppy.sh didn't have beatmap {beatmapId} a moment ago.");
 
         var url = string.Format(CultureInfo.InvariantCulture, DownloadUrl, beatmapId);
         byte[] bytes;
@@ -112,7 +112,7 @@ public sealed class OsuFileCache
         if (bytes.Length == 0)
         {
             RememberMissing(beatmapId);
-            throw new InvalidOperationException($"osu.ppy.sh returned an empty .osu for beatmap {beatmapId}.");
+            throw new OsuFileMissingException(beatmapId, $"osu.ppy.sh returned an empty .osu for beatmap {beatmapId}.");
         }
 
         await WriteAtomicAsync(path, bytes, cancellationToken).ConfigureAwait(false);
@@ -260,4 +260,14 @@ public sealed class OsuFileCache
             }
         }
     }
+}
+
+/// <summary>
+/// osu.ppy.sh has no <c>.osu</c> for a map (an empty answer, or a recent miss remembered): not a server fault, so callers
+/// can answer "not found" without logging an error. Still an <see cref="InvalidOperationException"/> for older catches.
+/// </summary>
+public sealed class OsuFileMissingException(int beatmapId, string message) : InvalidOperationException(message)
+{
+    /// <summary>The map.</summary>
+    public int BeatmapId { get; } = beatmapId;
 }
