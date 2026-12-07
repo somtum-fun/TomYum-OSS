@@ -323,6 +323,8 @@ builder.Services.AddHostedService<CustomPreviewBackfill>();
 builder.Services.AddLeaderHostedService<CustomBpmBackfill>();
 // osu! maps' taiko/catch/mania star ratings on the website (its pages show a convert's from them).
 builder.Services.AddLeaderHostedService<ConvertStarRatingsJob>();
+// Relax/Autopilot plays on loved/qualified maps get the pp their board ranks them by (Score.BoardPp), once.
+builder.Services.AddLeaderHostedService<TomYum.Server.Admin.BoardPpBackfill>();
 builder.Services.AddSingleton<CustomBeatmapCatalog>();
 builder.Services.AddScoped<CustomBeatmapImporter>();
 // osu! API v2 (descriptions, nominators) when an OAuth application is configured.

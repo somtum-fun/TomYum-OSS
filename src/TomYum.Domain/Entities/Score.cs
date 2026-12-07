@@ -27,6 +27,13 @@ public sealed class Score
     public int Mods { get; init; }
     public bool Perfect { get; init; }
     public double Pp { get; set; }
+
+    /// <summary>
+    /// On a Relax/Autopilot board of a map that gives no pp (loved, qualified): what the play would be worth if the map
+    /// were ranked, shown on that map's board and ranked by there (<see cref="Enums.GameMode.BoardPp"/>). Never awarded:
+    /// in no total, top play or ranking (those read <see cref="Pp"/>, which stays 0). 0 when not worked out.
+    /// </summary>
+    public double BoardPp { get; set; }
     public bool Passed { get; init; }
     public int Status { get; set; } = ScoreStatus.Failed;
     public DateTimeOffset SubmittedAt { get; init; }

@@ -200,7 +200,9 @@ public sealed class PpReworks : BackgroundService
         foreach (var score in batch)
         {
             var value = 0.0;
-            if (beatmaps.TryGetValue(score.BeatmapMd5, out var beatmap) && beatmap.Status.AwardsRankedPp())
+            // Loved/qualified maps' Relax/Autopilot plays too: their pp is shown on the map's board (Score.BoardPp).
+            if (beatmaps.TryGetValue(score.BeatmapMd5, out var beatmap)
+                && (beatmap.Status.AwardsRankedPp() || ScoreRecalculation.ShowsBoardPp(beatmap.Status, score.Mode)))
             {
                 try
                 {
@@ -222,8 +224,8 @@ public sealed class PpReworks : BackgroundService
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // Keep what it had rather than wiping it over a calculator hiccup.
-                    _logger.LogWarning(ex, "pp rework #{Id}: score {ScoreId} couldn't be worked out; keeping {Pp}pp.", rework.Id, score.Id, score.Pp);
-                    value = score.Pp;
+                    value = GameMode.BoardPp(score.Pp, score.BoardPp);
+                    _logger.LogWarning(ex, "pp rework #{Id}: score {ScoreId} couldn't be worked out; keeping {Pp}pp.", rework.Id, score.Id, value);
                 }
             }
             db.PpReworkScores.Add(new PpReworkScore { ReworkId = rework.Id, ScoreId = score.Id, Pp = value });
@@ -250,8 +252,12 @@ public sealed class PpReworks : BackgroundService
 
         if (apply)
         {
+            // A Relax/Autopilot play on a loved or qualified map (beatmaps.Status 4, 5) gets it as its board pp, never awarded.
             await db.Database.ExecuteSqlAsync(
-                $"UPDATE scores s JOIN pp_rework_scores r ON r.ScoreId = s.Id AND r.ReworkId = {rework.Id} SET s.Pp = r.Pp", cancellationToken)
+                $@"UPDATE scores s JOIN pp_rework_scores r ON r.ScoreId = s.Id AND r.ReworkId = {rework.Id}
+                   LEFT JOIN beatmaps b ON b.Md5 = s.BeatmapMd5
+                   SET s.Pp = IF(s.Mode >= {GameMode.RelaxOffset} AND b.Status IN ({(int)RankedStatus.Qualified}, {(int)RankedStatus.Loved}), 0, r.Pp),
+                       s.BoardPp = IF(s.Mode >= {GameMode.RelaxOffset} AND b.Status IN ({(int)RankedStatus.Qualified}, {(int)RankedStatus.Loved}), r.Pp, 0)", cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -261,11 +267,11 @@ public sealed class PpReworks : BackgroundService
         foreach (var mode in modes)
         {
             var scores = await db.Scores.AsNoTracking().Where(s => s.Mode == mode && s.Passed && !s.OffBoard)
-                .Select(s => new { s.Id, s.UserId, s.BeatmapMd5, s.Pp, s.ScoreValue, s.Status })
+                .Select(s => new { s.Id, s.UserId, s.BeatmapMd5, s.Pp, s.BoardPp, s.ScoreValue, s.Status })
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
             var bests = scores.GroupBy(s => (s.UserId, s.BeatmapMd5))
                 .Select(g => (GameMode.UsesPpLeaderboard(mode)
-                        ? g.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue)
+                        ? g.OrderByDescending(s => GameMode.BoardPp(s.Pp, s.BoardPp)).ThenByDescending(s => s.ScoreValue)
                         : g.OrderByDescending(s => s.ScoreValue)).ThenBy(s => s.Id).First().Id)
                 .ToHashSet();
             var toBest = scores.Where(s => bests.Contains(s.Id) && s.Status != ScoreStatus.Best).Select(s => s.Id).ToList();

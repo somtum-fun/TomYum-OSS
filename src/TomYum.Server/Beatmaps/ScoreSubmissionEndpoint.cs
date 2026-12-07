@@ -439,7 +439,10 @@ public static class ScoreSubmissionEndpoint
         if (prevBeatmapRank > preBoardForRank.Count) prevBeatmapRank = null;
 
         var ppValue = 0.0;
-        if (beatmap.Status.AwardsRankedPp())
+        // A Relax/Autopilot play on a loved or qualified map: worked out the same, but only shown on and ranked by on the
+        // map's board (Score.BoardPp), never awarded.
+        var boardPpOnly = !beatmap.Status.AwardsRankedPp() && TomYum.Server.Admin.ScoreRecalculation.ShowsBoardPp(beatmap.Status, gameMode);
+        if (beatmap.Status.AwardsRankedPp() || (boardPpOnly && passed))
         {
             try
             {
@@ -482,6 +485,7 @@ public static class ScoreSubmissionEndpoint
                 {
                     offBoard = true;
                     ppValue = 0;
+                    boardPpOnly = false;
                     logger.LogWarning("Score from an old client ({Build}) kept off the leaderboard: {Hits} judgements on beatmap {BeatmapId} mode {Mode}, today's client has {Expected}.",
                         LegacyScoreRules.Describe(build), n300 + n100 + nmiss, beatmap.Id, mode, expected);
                 }
@@ -496,7 +500,7 @@ public static class ScoreSubmissionEndpoint
         // ranks plays: by pp on Relax/Autopilot boards, by score on vanilla ones (and on maps without pp).
         // Old best scores remain in the DB as Submitted (not shown on leaderboard) for history.
         var scoreStatus = passed
-            ? (!held && !offBoard && (prevBest is null || GameMode.BeatsBest(gameMode, ppValue, scoreValue, prevBest.Pp, prevBest.ScoreValue)) ? ScoreStatus.Best : ScoreStatus.Submitted)
+            ? (!held && !offBoard && (prevBest is null || GameMode.BeatsBest(gameMode, ppValue, scoreValue, GameMode.BoardPp(prevBest.Pp, prevBest.BoardPp), prevBest.ScoreValue)) ? ScoreStatus.Best : ScoreStatus.Submitted)
             : ScoreStatus.Failed;
 
         // Plugins may reject the score before anything is stored (e.g. a mode's own rules).
@@ -539,7 +543,8 @@ public static class ScoreSubmissionEndpoint
             Mods = mods,
             Perfect = perfect,
             Passed = passed,
-            Pp = ppValue,
+            Pp = boardPpOnly ? 0 : ppValue,
+            BoardPp = boardPpOnly ? ppValue : 0,
             Status = scoreStatus,
             SubmittedAt = DateTimeOffset.UtcNow,
             PpHeld = held,
@@ -564,7 +569,7 @@ public static class ScoreSubmissionEndpoint
         await events.PublishAsync(
             new TomYum.Plugins.Abstractions.ScoreSubmittedEvent(
                 score.Id, user.Id, beatmap.Id, beatmap.SetId, bmk, (byte)gameMode, (uint)mods,
-                submitting.Accuracy, scoreValue, maxCombo, nmiss, grade, ppValue, passed, build.Version)
+                submitting.Accuracy, scoreValue, maxCombo, nmiss, grade, boardPpOnly ? 0 : ppValue, passed, build.Version)
             {
                 BeatmapVersion = beatmap.Version,
                 BeatmapTitle = beatmap.FullName,
@@ -659,7 +664,7 @@ public static class ScoreSubmissionEndpoint
             ? ComputeAccuracy(mode, prevBest.Count300, prevBest.Count100, prevBest.Count50,
                               prevBest.CountGeki, prevBest.CountKatu, prevBest.CountMiss) * 100.0
             : (double?)null;
-        var prevBestPp = prevBest is not null ? prevBest.Pp : (double?)null;
+        var prevBestPp = prevBest is not null ? GameMode.BoardPp(prevBest.Pp, prevBest.BoardPp) : (double?)null;
 
         // Achievements (medals): unlock any newly-earned medal and hand them to the client via the
         // overall chart's `achievements-new:` field, which drives the in-game unlock popups. osu!'s gate:
@@ -692,7 +697,7 @@ public static class ScoreSubmissionEndpoint
                     Mods = mods,
                     Perfect = perfect,
                     MaxCombo = maxCombo,
-                    Pp = ppValue,
+                    Pp = boardPpOnly ? 0 : ppValue,
                     Accuracy = accuracyPct,
                     Score = scoreValue,
                     Count300 = n300,

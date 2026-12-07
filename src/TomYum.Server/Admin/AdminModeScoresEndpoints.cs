@@ -91,9 +91,9 @@ public static class AdminModeScoresEndpoints
                 var md5s = mine.Select(s => s.BeatmapMd5).ToList();
                 var rivals = await db.Scores.AsNoTracking()
                     .Where(s => s.Mode == mode && s.Status == ScoreStatus.Best && s.UserId != userId && md5s.Contains(s.BeatmapMd5) && !hidden.Contains(s.UserId))
-                    .GroupBy(s => s.BeatmapMd5).Select(g => new { Md5 = g.Key, Pp = g.Max(s => s.Pp) })
+                    .GroupBy(s => s.BeatmapMd5).Select(g => new { Md5 = g.Key, Pp = g.Max(s => (s.Pp > 0 ? s.Pp : s.BoardPp)) })
                     .ToDictionaryAsync(g => g.Md5, g => g.Pp, cancellationToken).ConfigureAwait(false);
-                var firsts = mine.Where(s => !rivals.TryGetValue(s.BeatmapMd5, out var pp) || s.Pp > pp).OrderByDescending(s => s.SubmittedAt).ToList();
+                var firsts = mine.Where(s => !rivals.TryGetValue(s.BeatmapMd5, out var pp) || GameMode.BoardPp(s.Pp, s.BoardPp) > pp).OrderByDescending(s => s.SubmittedAt).ToList();
                 return Results.Ok(new ModeScorePage(firsts.Count, [.. firsts.Skip(skip).Take(take).Select(s => Describe(s, mode, configuration))]));
             }
             default:
@@ -138,11 +138,11 @@ public static class AdminModeScoresEndpoints
         var hiddenFromBoard = restricted.Ids.Where(id => id != viewerId).ToList();
         var visible = Board(db, beatmap.Md5, mode, mods, userIds).Where(s => !hiddenFromBoard.Contains(s.UserId));
         var ordered = byScore
-            ? visible.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => s.Pp)
-            : visible.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue);
+            ? visible.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp))
+            : visible.OrderByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp)).ThenByDescending(s => s.ScoreValue);
         var take = Math.Clamp(limit ?? 50, 1, 100);
         var top = await ordered.Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
-        var entries = top.Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration))).ToList();
+        var entries = top.Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration, onBoard: true))).ToList();
         // A short board is all of it; a full one is counted.
         var total = top.Count < take ? top.Count : await visible.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -154,9 +154,10 @@ public static class AdminModeScoresEndpoints
             {
                 var hidden = restricted.Ids.Where(id => id != viewer).ToList();
                 var ahead = Board(db, beatmap.Md5, mode, mods, userIds).Where(s => !hidden.Contains(s.UserId));
-                ahead = byScore ? ahead.Where(s => s.ScoreValue > best.ScoreValue) : ahead.Where(s => s.Pp > best.Pp);
+                var bestPp = GameMode.BoardPp(best.Pp, best.BoardPp);
+                ahead = byScore ? ahead.Where(s => s.ScoreValue > best.ScoreValue) : ahead.Where(s => (s.Pp > 0 ? s.Pp : s.BoardPp) > bestPp);
                 var position = 1 + await ahead.CountAsync(cancellationToken).ConfigureAwait(false);
-                mine = new ModeLeaderboardEntry(position, viewer, Describe(best, mode, configuration));
+                mine = new ModeLeaderboardEntry(position, viewer, Describe(best, mode, configuration, onBoard: true));
             }
         }
         return Results.Ok(new ModeLeaderboard(entries, mine, total));
@@ -183,17 +184,17 @@ public static class AdminModeScoresEndpoints
             plays = plays.Where(s => (s.Mods & ~ModeMods) == want);
         }
         var ordered = byScore
-            ? plays.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => s.Pp).ThenBy(s => s.Id)
-            : plays.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue).ThenBy(s => s.Id);
+            ? plays.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp)).ThenBy(s => s.Id)
+            : plays.OrderByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp)).ThenByDescending(s => s.ScoreValue).ThenBy(s => s.Id);
         var bests = (await ordered.ToListAsync(cancellationToken).ConfigureAwait(false)).DistinctBy(s => s.UserId).ToList();
 
         var hiddenFromBoard = restricted.Ids.Where(id => id != viewerId).ToHashSet();
         var board = bests.Where(s => !hiddenFromBoard.Contains(s.UserId)).ToList();
         var entries = board.Take(Math.Clamp(limit ?? 50, 1, 100))
-            .Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration))).ToList();
+            .Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration, onBoard: true))).ToList();
         ModeLeaderboardEntry? mine = entries.FirstOrDefault(e => e.UserId == viewerId);
         if (mine is null && viewerId is { } viewer && board.FindIndex(s => s.UserId == viewer) is var at and >= 0)
-            mine = new ModeLeaderboardEntry(at + 1, viewer, Describe(board[at], mode, configuration));
+            mine = new ModeLeaderboardEntry(at + 1, viewer, Describe(board[at], mode, configuration, onBoard: true));
         return new ModeLeaderboard(entries, mine, board.Count);
     }
 
@@ -258,8 +259,9 @@ public static class AdminModeScoresEndpoints
         if (score.Status == ScoreStatus.Best && score.Passed)
         {
             var hidden = restricted.Ids.Where(id => id != score.UserId).ToList();
+            var scorePp = GameMode.BoardPp(score.Pp, score.BoardPp);
             position = 1 + await db.Scores.AsNoTracking().CountAsync(s => s.BeatmapMd5 == score.BeatmapMd5 && s.Mode == score.Mode
-                && s.Status == ScoreStatus.Best && s.Pp > score.Pp && !hidden.Contains(s.UserId), cancellationToken).ConfigureAwait(false);
+                && s.Status == ScoreStatus.Best && (s.Pp > 0 ? s.Pp : s.BoardPp) > scorePp && !hidden.Contains(s.UserId), cancellationToken).ConfigureAwait(false);
         }
         return Results.Ok(new
         {
@@ -296,8 +298,10 @@ public static class AdminModeScoresEndpoints
             ?? AccuracyCalculator.Compute(GameMode.AsVanilla(s.Mode), s.Count300, s.Count100, s.Count50, s.CountGeki, s.CountKatu, s.CountMiss);
     }
 
-    private static ModeScore Describe(Score s, int mode, IConfiguration configuration) => new(
-        s.Id, s.BeatmapId, s.Mods, s.Pp,
+    // onBoard: for a map's board, on a loved or qualified map the pp it's ranked by there (Score.BoardPp), which a
+    // profile or score page doesn't show (it's never awarded).
+    private static ModeScore Describe(Score s, int mode, IConfiguration configuration, bool onBoard = false) => new(
+        s.Id, s.BeatmapId, s.Mods, onBoard ? GameMode.BoardPp(s.Pp, s.BoardPp) : s.Pp,
         Accuracy(s),
         s.Grade, s.MaxCombo, s.Perfect, s.ScoreValue, s.Passed, s.SubmittedAt,
         s.Count300, s.Count100, s.Count50, s.CountMiss, s.CountGeki, s.CountKatu, !s.FromLazer, ReplayFiles.Find(configuration, s) is not null,

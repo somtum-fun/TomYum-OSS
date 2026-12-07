@@ -507,6 +507,9 @@ namespace TomYum.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("varchar(32)");
 
+                    b.Property<double>("BoardPp")
+                        .HasColumnType("double");
+
                     b.Property<int>("Count100")
                         .HasColumnType("int");
 

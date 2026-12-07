@@ -45,6 +45,12 @@ public static class GameMode
             ? pp > bestPp || (!(pp < bestPp) && score > bestScore)
             : score > bestScore;
 
+    /// <summary>
+    /// The pp a play is ranked by and shown with on its map's board: its awarded pp, or on a map that gives none (loved,
+    /// qualified) its <see cref="Entities.Score.BoardPp"/>. Only one of the two is ever set.
+    /// </summary>
+    public static double BoardPp(double pp, double boardPp) => pp > 0 ? pp : boardPp;
+
     private const int RelaxBit = 1 << 7;       // osu! legacy mod bit for Relax
     private const int AutopilotBit = 1 << 13;  // osu! legacy mod bit for Autopilot (Relax2)
 

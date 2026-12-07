@@ -143,4 +143,38 @@ public class RelaxGameModeTests
         Status = ScoreStatus.Best,
         SubmittedAt = DateTimeOffset.UnixEpoch,
     };
+
+    [Fact]
+    public async Task Loved_relax_board_ranks_by_board_pp_not_score()
+    {
+        var repo = new InMemoryScoreRepository();
+        const string md5 = "loved";
+
+        // A loved map: no pp awarded (Pp 0), the board ranks by what each play would be worth (BoardPp).
+        var stable = Score(userId: 1, mode: 4, md5: md5, scoreValue: 1_000_000, pp: 0);
+        stable.BoardPp = 120;
+        var lazer = Score(userId: 2, mode: 4, md5: md5, scoreValue: 50_000, pp: 0, fromLazer: true);
+        lazer.BoardPp = 180;
+        await repo.AddAsync(stable);
+        await repo.AddAsync(lazer);
+
+        Assert.Equal([2, 1], (await repo.GetLeaderboardAsync(md5, 4, 50)).Select(s => s.UserId));
+    }
+
+    [Theory]
+    [InlineData(150.0, 0.0, 150.0)]
+    [InlineData(0.0, 90.0, 90.0)]
+    [InlineData(0.0, 0.0, 0.0)]
+    [InlineData(150.0, 90.0, 150.0)]
+    public void Board_pp_is_the_awarded_pp_else_the_unawarded(double pp, double boardPp, double expected) =>
+        Assert.Equal(expected, GameMode.BoardPp(pp, boardPp));
+
+    [Theory]
+    [InlineData(RankedStatus.Loved, 4, true)]
+    [InlineData(RankedStatus.Qualified, 8, true)]
+    [InlineData(RankedStatus.Loved, 0, false)]
+    [InlineData(RankedStatus.Ranked, 4, false)]
+    [InlineData(RankedStatus.Pending, 4, false)]
+    public void Only_relax_and_autopilot_on_loved_or_qualified_maps_get_board_pp(RankedStatus status, int gameMode, bool expected) =>
+        Assert.Equal(expected, TomYum.Server.Admin.ScoreRecalculation.ShowsBoardPp(status, gameMode));
 }

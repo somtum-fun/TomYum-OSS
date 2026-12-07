@@ -37,17 +37,17 @@ public static class ModePlacements
         var earlier = await db.Scores.AsNoTracking()
             .Where(s => s.BeatmapMd5 == mine.BeatmapMd5 && s.Mode == mine.Mode && s.Passed && !s.OffBoard && s.Id < mine.Id
                         && (s.Status == ScoreStatus.Best || s.Status == ScoreStatus.Submitted))
-            .Select(s => new { s.Id, s.UserId, s.Pp, s.ScoreValue })
+            .Select(s => new { s.Id, s.UserId, Pp = s.Pp > 0 ? s.Pp : s.BoardPp, s.ScoreValue })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         // Each player's best before this play, as the board would have shown it.
         var bests = earlier.Where(s => !hidden.Contains(s.UserId))
             .GroupBy(s => s.UserId)
             .Select(g => g.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => s.Pp).ThenBy(s => s.Id).First())
             .ToList();
-        if (bests.FirstOrDefault(b => b.UserId == mine.UserId) is { } own && !GameMode.BeatsBest(mine.Mode, mine.Pp, mine.ScoreValue, own.Pp, own.ScoreValue))
+        if (bests.FirstOrDefault(b => b.UserId == mine.UserId) is { } own && !GameMode.BeatsBest(mine.Mode, GameMode.BoardPp(mine.Pp, mine.BoardPp), mine.ScoreValue, own.Pp, own.ScoreValue))
             return new Result(null, false);
 
-        var position = 1 + bests.Count(b => b.UserId != mine.UserId && !GameMode.BeatsBest(mine.Mode, mine.Pp, mine.ScoreValue, b.Pp, b.ScoreValue));
+        var position = 1 + bests.Count(b => b.UserId != mine.UserId && !GameMode.BeatsBest(mine.Mode, GameMode.BoardPp(mine.Pp, mine.BoardPp), mine.ScoreValue, b.Pp, b.ScoreValue));
         var leader = bests.OrderByDescending(b => b.ScoreValue).ThenByDescending(b => b.Pp).ThenBy(b => b.Id).FirstOrDefault();
         return new Result(new ScorePlacement(position, leader?.UserId), false);
     }

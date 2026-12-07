@@ -36,6 +36,7 @@ public sealed class InMemoryScoreRepository : IScoreRepository
             Mods = score.Mods,
             Perfect = score.Perfect,
             Pp = score.Pp,
+            BoardPp = score.BoardPp,
             Passed = score.Passed,
             Status = score.Status,
             SubmittedAt = score.SubmittedAt,
@@ -86,7 +87,7 @@ public sealed class InMemoryScoreRepository : IScoreRepository
 
         // Relax/Autopilot leaderboards rank by pp; vanilla ranks by score (bancho.py's rule).
         var ordered = GameMode.UsesPpLeaderboard(mode)
-            ? filtered.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue)
+            ? filtered.OrderByDescending(s => GameMode.BoardPp(s.Pp, s.BoardPp)).ThenByDescending(s => s.ScoreValue)
             : filtered.OrderByDescending(s => s.ScoreValue);
 
         // Stable's board: each player's best stable play (one per player).

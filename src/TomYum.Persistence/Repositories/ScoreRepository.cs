@@ -48,7 +48,7 @@ public sealed class ScoreRepository : IScoreRepository
         var candidates = scores.Where(s => s.BeatmapMd5 == beatmapMd5 && s.Mode == mode && s.Passed && !s.FromLazer && !s.OffBoard
                                            && (s.Status == ScoreStatus.Best || s.Status == ScoreStatus.Submitted));
         candidates = GameMode.UsesPpLeaderboard(mode)
-            ? candidates.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue).ThenBy(s => s.Id)
+            ? candidates.OrderByDescending(s => s.Pp > 0 ? s.Pp : s.BoardPp).ThenByDescending(s => s.ScoreValue).ThenBy(s => s.Id)
             : candidates.OrderByDescending(s => s.ScoreValue).ThenBy(s => s.Id);
         var best = new List<Score>();
         var seen = new HashSet<int>();
@@ -92,7 +92,7 @@ public sealed class ScoreRepository : IScoreRepository
 
         // Relax/Autopilot leaderboards rank by pp; vanilla ranks by score (bancho.py's rule).
         query = GameMode.UsesPpLeaderboard(mode)
-            ? query.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue)
+            ? query.OrderByDescending(s => s.Pp > 0 ? s.Pp : s.BoardPp).ThenByDescending(s => s.ScoreValue)
             : query.OrderByDescending(s => s.ScoreValue);
 
         return await query.Take(count).ToListAsync(cancellationToken).ConfigureAwait(false);

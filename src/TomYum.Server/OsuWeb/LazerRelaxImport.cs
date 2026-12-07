@@ -178,7 +178,10 @@ public sealed class LazerRelaxImport : BackgroundService
         var sliders = SliderHits(play.Ruleset, play.Data);
         var scores = services.GetRequiredService<IScoreRepository>();
         var ppValue = 0.0;
-        if (play.Passed && beatmap.Status.AwardsRankedPp())
+        // On a loved or qualified map: worked out the same, but only shown on and ranked by on the map's board
+        // (Score.BoardPp), never awarded (nor put on the website score, whose page shows it greyed as "if ranked").
+        var boardPpOnly = !beatmap.Status.AwardsRankedPp() && TomYum.Server.Admin.ScoreRecalculation.ShowsBoardPp(beatmap.Status, gameMode);
+        if (play.Passed && (beatmap.Status.AwardsRankedPp() || boardPpOnly))
         {
             try
             {
@@ -202,7 +205,7 @@ public sealed class LazerRelaxImport : BackgroundService
         // As a stable submission's (GameMode.BeatsBest): more pp, or as much and more score. By pp alone, a loved
         // or unranked map's plays (all 0pp) never beat the first pass, however much better they were.
         var status = play.Passed
-            ? (!held && (previous is null || GameMode.BeatsBest(gameMode, ppValue, value, previous.Pp, previous.ScoreValue)) ? ScoreStatus.Best : ScoreStatus.Submitted)
+            ? (!held && (previous is null || GameMode.BeatsBest(gameMode, ppValue, value, GameMode.BoardPp(previous.Pp, previous.BoardPp), previous.ScoreValue)) ? ScoreStatus.Best : ScoreStatus.Submitted)
             : ScoreStatus.Failed;
         if (status == ScoreStatus.Best && previous is not null)
             await scores.MarkPreviousBestAsync((int)play.UserId, beatmap.Md5, gameMode, cancellationToken).ConfigureAwait(false);
@@ -225,7 +228,8 @@ public sealed class LazerRelaxImport : BackgroundService
             Mods = (int)mods,
             Perfect = nmiss == 0 && play.Passed,
             Passed = play.Passed,
-            Pp = ppValue,
+            Pp = boardPpOnly ? 0 : ppValue,
+            BoardPp = boardPpOnly ? ppValue : 0,
             Status = status,
             SubmittedAt = new DateTimeOffset(DateTime.SpecifyKind(play.EndedAt, DateTimeKind.Utc)),
             FromLazer = true,
@@ -237,7 +241,7 @@ public sealed class LazerRelaxImport : BackgroundService
             PpHeld = held,
         }, cancellationToken).ConfigureAwait(false);
         await services.GetRequiredService<OsuWebLazerRelax>()
-            .SetPpAsync(play.ScoreId, ppValue > 0 && !held ? ppValue : null, cancellationToken).ConfigureAwait(false);
+            .SetPpAsync(play.ScoreId, ppValue > 0 && !held && !boardPpOnly ? ppValue : null, cancellationToken).ConfigureAwait(false);
 
         var userStats = services.GetRequiredService<IUserStatsRepository>();
         var stats = await userStats.GetOrCreateAsync((int)play.UserId, gameMode, cancellationToken).ConfigureAwait(false);

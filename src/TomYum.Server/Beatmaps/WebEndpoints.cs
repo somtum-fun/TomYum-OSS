@@ -497,7 +497,7 @@ public static class WebEndpoints
     {
         // The 3rd field is the value the client shows and ranks by: pp (rounded) on relax/autopilot
         // boards, total score on vanilla — matching the leaderboard's sort metric.
-        var leaderboardValue = showPp ? (long)Math.Round(s.Pp, MidpointRounding.AwayFromZero) : s.ScoreValue;
+        var leaderboardValue = showPp ? (long)Math.Round(GameMode.BoardPp(s.Pp, s.BoardPp), MidpointRounding.AwayFromZero) : s.ScoreValue;
         // Format 1 has the date as text, later ones as unix time; "has a replay" came with format 4.
         var date = formatVersion <= 1
             ? s.SubmittedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
@@ -514,7 +514,7 @@ public static class WebEndpoints
     /// </summary>
     internal static string FormatOldestScoreLine(Score s, string username, bool showPp)
     {
-        var leaderboardValue = showPp ? (long)Math.Round(s.Pp, MidpointRounding.AwayFromZero) : s.ScoreValue;
+        var leaderboardValue = showPp ? (long)Math.Round(GameMode.BoardPp(s.Pp, s.BoardPp), MidpointRounding.AwayFromZero) : s.ScoreValue;
         var date = s.SubmittedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         return string.Create(CultureInfo.InvariantCulture,
             $"{s.Id}|{username}|{leaderboardValue}|{s.MaxCombo}|{s.Count50}|{s.Count100}|{s.Count300}|{s.CountMiss}|{s.CountKatu}|{s.CountGeki}|{(s.Perfect ? "True" : "False")}|{s.Mods}|{s.UserId}|{s.UserId}.png|{date}");

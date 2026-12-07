@@ -59,6 +59,13 @@ public static class RankedStatusExtensions
     public static bool HasLeaderboard(this RankedStatus status) =>
         status is RankedStatus.Ranked or RankedStatus.Approved or RankedStatus.Qualified or RankedStatus.Loved;
 
+    /// <summary>
+    /// Whether a Relax/Autopilot board of a map with this status shows and ranks by unawarded pp (Loved, Qualified):
+    /// <see cref="Entities.Score.BoardPp"/>.
+    /// </summary>
+    public static bool ShowsBoardPp(this RankedStatus status) =>
+        status is RankedStatus.Loved or RankedStatus.Qualified;
+
     /// <summary>Whether maps with this status award ranked pp (Ranked, Approved).</summary>
     public static bool AwardsRankedPp(this RankedStatus status) =>
         status is RankedStatus.Ranked or RankedStatus.Approved;

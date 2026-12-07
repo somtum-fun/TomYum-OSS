@@ -297,7 +297,7 @@ public sealed class ScoreModeration
     {
         var candidates = _db.Scores.Where(s => s.UserId == userId && s.BeatmapMd5 == md5 && s.Mode == mode && s.Status == ScoreStatus.Submitted && s.Passed && !s.OffBoard);
         var next = await (GameMode.UsesPpLeaderboard(mode)
-                ? candidates.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue)
+                ? candidates.OrderByDescending(s => s.Pp > 0 ? s.Pp : s.BoardPp).ThenByDescending(s => s.ScoreValue)
                 : candidates.OrderByDescending(s => s.ScoreValue))
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (next is null)

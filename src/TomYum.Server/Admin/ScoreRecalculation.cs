@@ -78,9 +78,9 @@ public sealed class ScoreRecalculation
             var scores = await _db.Scores.Where(s => s.BeatmapMd5 == beatmap.Md5 && s.Passed).ToListAsync(cancellationToken).ConfigureAwait(false);
             looked += scores.Count;
 
-            var before = scores.ToDictionary(s => s.Id, s => (s.Pp, s.Status));
+            var before = scores.ToDictionary(s => s.Id, s => (s.Pp, s.BoardPp, s.Status));
             foreach (var score in scores)
-                score.Pp = beatmap.Status.AwardsRankedPp() && !score.OffBoard ? await CalculateAsync(beatmap, score, cancellationToken).ConfigureAwait(false) : 0;
+                await SetPpAsync(beatmap, score, cancellationToken).ConfigureAwait(false);
 
             // Each player's best on the map, as score submission picks it (GameMode.BeatsBest): the one worth
             // the most pp on Relax/Autopilot boards (score breaks ties, and decides alone on maps without pp),
@@ -88,13 +88,14 @@ public sealed class ScoreRecalculation
             foreach (var mine in scores.Where(s => !s.OffBoard).GroupBy(s => (s.UserId, s.Mode)))
             {
                 var best = (GameMode.UsesPpLeaderboard(mine.Key.Mode)
-                    ? mine.OrderByDescending(s => s.Pp).ThenByDescending(s => s.ScoreValue)
+                    ? mine.OrderByDescending(s => GameMode.BoardPp(s.Pp, s.BoardPp)).ThenByDescending(s => s.ScoreValue)
                     : mine.OrderByDescending(s => s.ScoreValue)).ThenBy(s => s.Id).First();
                 foreach (var score in mine)
                     score.Status = score == best ? ScoreStatus.Best : ScoreStatus.Submitted;
             }
 
-            var different = scores.Where(s => Math.Abs(before[s.Id].Pp - s.Pp) > 0.001 || before[s.Id].Status != s.Status).ToList();
+            var different = scores.Where(s => Math.Abs(before[s.Id].Pp - s.Pp) > 0.001 || Math.Abs(before[s.Id].BoardPp - s.BoardPp) > 0.001
+                                              || before[s.Id].Status != s.Status).ToList();
             changed.AddRange(different);
             foreach (var score in different)
                 players.Add((score.UserId, score.Mode));
@@ -230,6 +231,22 @@ public sealed class ScoreRecalculation
             _logger.LogWarning(ex, "Cleared leaderboards but updating {Count} player(s) on osu-web failed.", players.Count);
         }
     }
+
+    /// <summary>
+    /// The play's pp for its map's status now: awarded on a ranked or approved map; on a Relax/Autopilot board of a loved
+    /// or qualified map, shown on the board only (<see cref="Score.BoardPp"/>); none otherwise.
+    /// </summary>
+    private async Task SetPpAsync(Beatmap beatmap, Score score, CancellationToken cancellationToken)
+    {
+        var awarded = beatmap.Status.AwardsRankedPp();
+        var board = !awarded && ShowsBoardPp(beatmap.Status, score.Mode);
+        var pp = (awarded || board) && !score.OffBoard ? await CalculateAsync(beatmap, score, cancellationToken).ConfigureAwait(false) : 0;
+        score.Pp = awarded ? pp : 0;
+        score.BoardPp = board ? pp : 0;
+    }
+
+    /// <summary>Whether plays in <paramref name="gameMode"/> on a map with <paramref name="status"/> get <see cref="Score.BoardPp"/>.</summary>
+    internal static bool ShowsBoardPp(RankedStatus status, int gameMode) => status.ShowsBoardPp() && GameMode.UsesPpLeaderboard(gameMode);
 
     private async Task<double> CalculateAsync(Beatmap beatmap, Score score, CancellationToken cancellationToken)
     {
