@@ -19,7 +19,7 @@ services:
     environment:
       ASPNETCORE_URLS: http://+:8080
     ports:
-      - "${GATEWAY_BANCHO_PORT:-13381}:13381"
+      - "${GATEWAY_BANCHO_PORTS:-13380-13384}:13380-13384"
       - "${GATEWAY_IRC_PORT:-6667}:6667"
       # /health, for a status page on this box only.
       - "127.0.0.1:${GATEWAY_HEALTH_PORT:-8081}:8080"
