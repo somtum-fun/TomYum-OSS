@@ -196,6 +196,18 @@ Without the two variables the database tests are skipped, not failed.
   `osu-web`; set `OSU_WEB_NETWORK=<folder>_default`.
 - **osu! says it can't connect** — check <https://c.localtest.me> in a browser loads without a
   certificate warning (if not: `caddy trust` as administrator, restart osu!).
+- **osu! says "An unknown error occurred" when creating an account** — check
+  <https://osu.localtest.me/web/osu-getseasonal.php> in a browser. It should return `[]`. If it
+  returns `404`, `TOMYUM_SERVER__DOMAIN=localtest.me` wasn't set in `config/.env` (or the `server`
+  container wasn't recreated with `up -d --force-recreate server`). Also confirm `c.localtest.me`
+  and `@stable_register` in `Caddyfile.local` point to `localhost:8080` (TomYum), not `8180`.
+- **osu! says "Registration is unavailable right now. Please try again in a few minutes."** —
+  `TOMYUM_OSUWEB__INTEROPSECRET` in `config/.env` doesn't match `SHARED_INTEROP_SECRET` in
+  `osu-web/.env` (you'll see `403` on `/_lio/tomyum/*` in `osu-web-nginx-1`). Set both to the same
+  string and recreate both containers (`up -d --force-recreate php` and `up -d --force-recreate server`).
+- **Caddy fails to bind port 80 on Windows** — if you only need modern osu!stable/lazer over HTTPS
+  (not pre-2015 plain-HTTP builds), remove the `http://` site entries and `http://osu.localtest.me`
+  block from `Caddyfile.local` while keeping `c.`/`ce.`/`b.`/`assets.`/`s.` pointed at `localhost:8080`.
 - **Medals show but no "unlocked" activity entry** — InterOp isn't set up: the secrets differ, or the
   log says `InterOp not configured`. A `403 invalid_signature` in the log means the secrets differ.
 - **Site links are `http://`** — `TRUSTED_PROXIES` in osu-web's `.env`.
