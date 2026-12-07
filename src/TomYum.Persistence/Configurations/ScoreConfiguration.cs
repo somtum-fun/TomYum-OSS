@@ -22,5 +22,6 @@ public sealed class ScoreConfiguration : IEntityTypeConfiguration<Score>
         builder.HasIndex(s => s.OsuWebScoreId);
         builder.HasIndex(s => new { s.UserId, s.BeatmapMd5, s.Mode, s.Status });
         builder.HasIndex(s => new { s.BeatmapMd5, s.Mode, s.Status, s.ScoreValue });
+        builder.HasIndex(s => new { s.UserId, s.Mode, s.SubmittedAt });
     }
 }

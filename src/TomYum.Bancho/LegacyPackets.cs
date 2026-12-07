@@ -338,9 +338,10 @@ public static class LegacyPackets
         while (offset + 7 <= stream.Length)
         {
             var id = BinaryPrimitives.ReadUInt16LittleEndian(stream.AsSpan(offset));
-            var length = (int)BinaryPrimitives.ReadUInt32LittleEndian(stream.AsSpan(offset + 3));
-            if (length < 0 || offset + 7 + length > stream.Length)
+            var rawLength = BinaryPrimitives.ReadUInt32LittleEndian(stream.AsSpan(offset + 3));
+            if (rawLength > (uint)(stream.Length - offset - 7))
                 return stream; // not a packet stream we can follow: unchanged
+            var length = (int)rawLength;
             each(id, stream.AsSpan(offset + 7, length).ToArray(), writer);
             offset += 7 + length;
         }

@@ -474,10 +474,11 @@ public sealed class CustomBeatmapImporter
             if (PackageNames.FirstUnsafe(archive) is { } unsafeName)
                 throw new CustomUploadException(Invariant($"The file has a file name that isn't allowed: \"{unsafeName}\". Rename it and try again."));
 
+            long unpackedBudget = MaxUnpackedBytes;
             var maps = new List<PackagedMap>();
             foreach (var entry in archive.Entries.Where(e => e.FullName.EndsWith(".osu", StringComparison.OrdinalIgnoreCase)))
             {
-                var bytes = ReadEntry(entry);
+                var bytes = ReadEntry(entry, ref unpackedBudget);
                 var file = OsuFileText.Parse(bytes);
                 if (!file.IsBeatmap)
                     throw new CustomUploadException(Invariant($"{entry.Name} isn't an osu! beatmap."));
@@ -496,7 +497,7 @@ public sealed class CustomBeatmapImporter
                 {
                     // Covers are made from it: a picture too big to decode safely is refused, one that
                     // isn't a picture just gives the set no covers.
-                    var bytes = ReadEntry(image);
+                    var bytes = ReadEntry(image, ref unpackedBudget);
                     if (ImageLimits.Size(bytes) is not { } size)
                         continue;
                     if (size.Width > ImageLimits.MaxSide || size.Height > ImageLimits.MaxSide)
@@ -511,7 +512,7 @@ public sealed class CustomBeatmapImporter
             var audio = maps[0].File.Get("General", "AudioFilename");
             if (audio is not null && PreviewClips.InputFormat(Path.GetExtension(audio)) is not null
                 && Find(archive, audio) is { Length: > 0 and <= MaxPreviewBytes } songEntry)
-                song = new PreviewSong(ReadEntry(songEntry), Path.GetExtension(audio).ToLowerInvariant(), maps[0].File.GetInt("General", "PreviewTime", -1));
+                song = new PreviewSong(ReadEntry(songEntry, ref unpackedBudget, MaxPreviewBytes), Path.GetExtension(audio).ToLowerInvariant(), maps[0].File.GetInt("General", "PreviewTime", -1));
 
             var storyboardFile = archive.Entries.Any(e => e.FullName.EndsWith(".osb", StringComparison.OrdinalIgnoreCase));
             return new Package(maps, background, song, storyboardFile);
@@ -524,13 +525,14 @@ public sealed class CustomBeatmapImporter
         return archive.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/').Equals(wanted, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static byte[] ReadEntry(ZipArchiveEntry entry)
+    private static byte[] ReadEntry(ZipArchiveEntry entry, ref long remainingBudget, long maxEntryBytes = MaxUnpackedBytes)
     {
         try
         {
+            var limit = Math.Min(remainingBudget, maxEntryBytes);
             using var stream = entry.Open();
-            using var copy = new MemoryStream((int)Math.Min(entry.Length, int.MaxValue));
-            stream.CopyTo(copy);
+            using var copy = new MemoryStream((int)Math.Clamp(entry.Length, 0, Math.Min(limit, 1024 * 1024)));
+            CopyBounded(stream, copy, ref remainingBudget, maxEntryBytes);
             return copy.ToArray();
         }
         catch (InvalidDataException)
@@ -539,11 +541,27 @@ public sealed class CustomBeatmapImporter
         }
     }
 
+    internal static void CopyBounded(Stream source, Stream destination, ref long remainingBudget, long maxEntryBytes = MaxUnpackedBytes)
+    {
+        Span<byte> buffer = stackalloc byte[32 * 1024];
+        long entryRead = 0;
+        int read;
+        while ((read = source.Read(buffer)) > 0)
+        {
+            entryRead += read;
+            remainingBudget -= read;
+            if (entryRead > maxEntryBytes || remainingBudget < 0)
+                throw new CustomUploadException("The file unpacks to too much data.");
+            destination.Write(buffer[..read]);
+        }
+    }
+
     /// <summary>The archive again, with the difficulties replaced by their rewritten files.</summary>
     private static byte[] Rebuild(byte[] osz, Dictionary<string, byte[]> replaced)
     {
         using var source = new ZipArchive(new MemoryStream(osz, writable: false), ZipArchiveMode.Read);
         using var output = new MemoryStream();
+        long remainingBudget = MaxUnpackedBytes;
         using (var target = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (var entry in source.Entries)
@@ -553,12 +571,15 @@ public sealed class CustomBeatmapImporter
                 using var to = copy.Open();
                 if (replaced.TryGetValue(entry.FullName, out var bytes))
                 {
+                    remainingBudget -= bytes.Length;
+                    if (remainingBudget < 0)
+                        throw new CustomUploadException("The file unpacks to too much data.");
                     to.Write(bytes);
                 }
                 else
                 {
                     using var from = entry.Open();
-                    from.CopyTo(to);
+                    CopyBounded(from, to, ref remainingBudget);
                 }
             }
         }

@@ -36,7 +36,7 @@ public static class PluginHttpMiddleware
 
             var headers = request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase);
             var query = request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
-            var body = (request.ContentLength ?? 0) > 0 ? request.Body : null;
+            var body = (request.ContentLength ?? 0) > 0 || request.Headers.ContainsKey("Transfer-Encoding") ? request.Body : null;
 
             var pluginRequest = new PluginHttpRequest(
                 request.Method,

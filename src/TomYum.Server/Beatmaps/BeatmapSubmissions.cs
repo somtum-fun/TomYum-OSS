@@ -229,6 +229,7 @@ public sealed class BeatmapSubmissions
     {
         using var source = ZipFile.OpenRead(oszPath);
         using var output = new MemoryStream();
+        long remainingBudget = 300L * 1024 * 1024;
         using (var target = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (var entry in source.Entries)
@@ -239,10 +240,13 @@ public sealed class BeatmapSubmissions
                 copy.LastWriteTime = entry.LastWriteTime;
                 using var from = entry.Open();
                 using var to = copy.Open();
-                from.CopyTo(to);
+                CustomBeatmapImporter.CopyBounded(from, to, ref remainingBudget);
             }
             foreach (var (name, bytes) in changed)
             {
+                remainingBudget -= bytes.Length;
+                if (remainingBudget < 0)
+                    throw new SubmissionException(413, "The beatmap package is too large.");
                 using var to = target.CreateEntry(name, CompressionLevel.Fastest).Open();
                 to.Write(bytes);
             }

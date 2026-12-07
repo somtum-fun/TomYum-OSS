@@ -599,6 +599,8 @@ namespace TomYum.Persistence.Migrations
 
                     b.HasIndex("OsuWebScoreId");
 
+                    b.HasIndex("UserId", "Mode", "SubmittedAt");
+
                     b.HasIndex("BeatmapMd5", "Mode", "Status", "ScoreValue");
 
                     b.HasIndex("UserId", "BeatmapMd5", "Mode", "Status");
@@ -759,6 +761,8 @@ namespace TomYum.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     b.HasKey("UserId", "Mode");
+
+                    b.HasIndex("Mode", "Pp");
 
                     b.ToTable("user_stats", (string)null);
                 });

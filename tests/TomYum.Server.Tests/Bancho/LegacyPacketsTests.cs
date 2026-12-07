@@ -105,4 +105,12 @@ public class LegacyPacketsTests
         var stream = w.ToArray();
         Assert.Equal(stream, LegacyPackets.Outgoing(stream, EightSlots));
     }
+
+    [Fact]
+    public void HugeSecondPacketLength_DoesNotOverflow()
+    {
+        var stream = new byte[14];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(stream.AsSpan(10), 0x7FFFFFF9u);
+        Assert.Same(stream, LegacyPackets.Incoming(stream, EightSlots));
+    }
 }

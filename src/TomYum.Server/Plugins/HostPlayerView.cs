@@ -13,10 +13,10 @@ internal sealed class HostPlayerView : IHostPlayerView
 
     public HostPlayerView(PlayerRegistry players) => _players = players;
 
-    public int OnlineCount => _players.All.Count(p => p.UserId != BanchoBot.UserId);
+    public int OnlineCount => _players.All.Count(p => p.UserId != BanchoBot.UserId && !p.IsRestricted);
 
     public IReadOnlyList<PluginPlayerInfo> OnlinePlayers =>
-        _players.All.Where(p => p.UserId != BanchoBot.UserId).Select(Project).ToList();
+        _players.All.Where(p => p.UserId != BanchoBot.UserId && !p.IsRestricted).Select(Project).ToList();
 
     public PluginPlayerInfo? FindByUserId(long userId)
     {

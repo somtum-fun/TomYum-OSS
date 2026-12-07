@@ -102,18 +102,47 @@ public static class GatewayLink
     /// </summary>
     public static void MapGatewayIrc(this IEndpointRouteBuilder app, string[] hosts)
     {
+        var ircLimit = new TomYum.Server.Irc.IrcConnectionLimit(16);
         app.Map("/_gateway/irc", async (HttpContext context, GatewayOptions options, IServiceProvider services, IHostApplicationLifetime lifetime) =>
         {
             if (!IsGateway(context, options) || !context.WebSockets.IsWebSocketRequest)
                 return Results.NotFound();
 
-            using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-            await using var stream = WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false);
-            using var session = ActivatorUtilities.CreateInstance<IrcSession>(services, (Stream)stream);
-            using var stopping = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
-            await RunAsync(session.RunAsync, stopping.Token).ConfigureAwait(false);
-            await CloseAsync(socket).ConfigureAwait(false);
-            return Results.Empty;
+            var clientAddress = TomYum.Server.Bancho.LoginIps.ClientAddress(context);
+            var parsedIp = System.Net.IPAddress.TryParse(clientAddress, out var ip)
+                ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
+                : System.Net.IPAddress.None;
+            var counted = parsedIp != System.Net.IPAddress.None && !TomYum.Server.Bancho.LoginIps.IsPrivate(parsedIp);
+            if (counted && !ircLimit.TryAdd(parsedIp))
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+
+            try
+            {
+                using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+                await using var stream = WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false);
+                using var session = new TomYum.Server.Irc.IrcSession(
+                    stream,
+                    services.GetRequiredService<TomYum.Server.Irc.IrcOptions>(),
+                    services.GetRequiredService<TomYum.Server.Irc.IrcTokens>(),
+                    services.GetRequiredService<TomYum.Server.Bancho.PlayerRegistry>(),
+                    services.GetRequiredService<TomYum.Server.Bancho.ChannelRegistry>(),
+                    services.GetRequiredService<TomYum.Server.Bancho.MatchRegistry>(),
+                    services.GetRequiredService<TomYum.Server.Bancho.Packets.BanchoPacketDispatcher>(),
+                    services.GetRequiredService<IServiceScopeFactory>(),
+                    services.GetRequiredService<ILogger<TomYum.Server.Irc.IrcSession>>())
+                {
+                    ClientAddress = clientAddress,
+                };
+                using var stopping = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+                await RunAsync(session.RunAsync, stopping.Token).ConfigureAwait(false);
+                await CloseAsync(socket).ConfigureAwait(false);
+                return Results.Empty;
+            }
+            finally
+            {
+                if (counted)
+                    ircLimit.Remove(parsedIp);
+            }
         }).RequireHost(hosts);
     }
 

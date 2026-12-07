@@ -44,9 +44,9 @@ public sealed class PasswordGuesses
     private const string FailScript = """
         local added = redis.call('SADD', KEYS[1], ARGV[1])
         if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
-        redis.call('SADD', KEYS[3], ARGV[1])
+        local pairAdded = redis.call('SADD', KEYS[3], ARGV[1])
         if redis.call('TTL', KEYS[3]) < 0 then redis.call('EXPIRE', KEYS[3], ARGV[2]) end
-        if added == 1 and KEYS[2] ~= KEYS[1] then
+        if pairAdded == 1 and KEYS[2] ~= KEYS[1] then
           redis.call('INCR', KEYS[2])
           if redis.call('TTL', KEYS[2]) < 0 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
         end
@@ -118,8 +118,16 @@ public sealed class PasswordGuesses
                 var known = batch.SetContainsAsync(accountKey, member);
                 batch.Execute();
                 await Task.WhenAll(fromHere, total, addressCount, known).ConfigureAwait(false);
-                return Refused(await fromHere.ConfigureAwait(false), await total.ConfigureAwait(false), (long?)await addressCount.ConfigureAwait(false) ?? 0)
-                    || await known.ConfigureAwait(false);
+                var isRefused = Refused(await fromHere.ConfigureAwait(false), await total.ConfigureAwait(false), (long?)await addressCount.ConfigureAwait(false) ?? 0);
+                if (isRefused)
+                    return true;
+                if (await known.ConfigureAwait(false))
+                {
+                    if (from is not null)
+                        await FailedAsync(account, address, guess).ConfigureAwait(false);
+                    return true;
+                }
+                return false;
             }
             catch (Exception ex) when (IsRedisFault(ex))
             {
@@ -129,13 +137,27 @@ public sealed class PasswordGuesses
         }
 
         var now = _time.GetUtcNow();
+        var recordKnownForPair = false;
+        var result = false;
         lock (_gate)
         {
-            var mine = _pairs.TryGetValue(pair, out var fromAddress) && fromAddress.Until > now ? fromAddress.Guesses.Count : 0;
+            var hasPair = _pairs.TryGetValue(pair, out var fromAddress) && fromAddress.Until > now;
+            var mine = hasPair ? fromAddress.Guesses.Count : 0;
             var accountGuesses = _accounts.TryGetValue(account, out var guesses) && guesses.Until > now ? guesses.Guesses : null;
             var addressCount = from is not null && _addresses.TryGetValue(from, out var count) && count.Until > now ? count.Count : 0;
-            return Refused(mine, accountGuesses?.Count ?? 0, addressCount) || accountGuesses?.Contains(member) == true;
+            if (Refused(mine, accountGuesses?.Count ?? 0, addressCount))
+            {
+                result = true;
+            }
+            else if (accountGuesses?.Contains(member) == true)
+            {
+                result = true;
+                recordKnownForPair = from is not null && (!hasPair || !fromAddress.Guesses.Contains(member));
+            }
         }
+        if (recordKnownForPair)
+            await FailedAsync(account, address, guess).ConfigureAwait(false);
+        return result;
     }
 
     /// <summary>Counts a wrong <paramref name="guess"/> for <paramref name="account"/> and <paramref name="address"/>.</summary>
@@ -171,8 +193,9 @@ public sealed class PasswordGuesses
             var pair = PairKey(account, from);
             if (!_pairs.TryGetValue(pair, out var mine) || mine.Until <= now)
                 _pairs[pair] = mine = ([], now + Window);
-            mine.Guesses.Add(member);
-            if (!guesses.Guesses.Add(member) || from is null)
+            var pairAdded = mine.Guesses.Add(member);
+            guesses.Guesses.Add(member);
+            if (!pairAdded || from is null)
                 return;
             _addresses[from] = _addresses.TryGetValue(from, out var count) && count.Until > now
                 ? (count.Count + 1, count.Until)

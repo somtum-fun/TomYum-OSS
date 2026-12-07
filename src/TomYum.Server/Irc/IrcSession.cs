@@ -39,6 +39,9 @@ public sealed class IrcSession : IDisposable
     private OnlinePlayer? _player;
     private string _nick = "*";
 
+    /// <summary>Client IP when relayed over the WebSocket gateway (where the stream isn't a raw socket).</summary>
+    public string? ClientAddress { get; init; }
+
     public IrcSession(
         Stream connection, IrcOptions options, IrcTokens tokens, PlayerRegistry players, ChannelRegistry channels,
         MatchRegistry matches, BanchoPacketDispatcher dispatcher, IServiceScopeFactory scopes, ILogger<IrcSession> logger)
@@ -116,11 +119,21 @@ public sealed class IrcSession : IDisposable
 
     private async Task<bool> RegisterAsync(IrcLineReader reader, CancellationToken cancellationToken)
     {
+        using var regTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        regTimeout.CancelAfter(TimeSpan.FromSeconds(45));
         string? password = null, nick = null;
         var hasUser = false;
         while (nick is null || !hasUser)
         {
-            var text = await ReadLineAsync(reader, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            string? text;
+            try
+            {
+                text = await ReadLineAsync(reader, TimeSpan.FromSeconds(30), regTimeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
             if (text is null || IrcLine.Parse(text) is not { } line)
             {
                 if (text is null)
@@ -156,7 +169,7 @@ public sealed class IrcSession : IDisposable
         // Wrong IRC passwords count like the game's (PasswordGuesses): past the limit even the right one is refused for a while.
         var guesses = scope.ServiceProvider.GetService<PasswordGuesses>();
         var guessAccount = user is null ? null : PasswordGuesses.AccountKey("irc:" + user.Id.ToString(CultureInfo.InvariantCulture));
-        var address = ((_connection as NetworkStream)?.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString();
+        var address = ClientAddress ?? ((_connection as NetworkStream)?.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString();
         var refused = guesses is not null && guessAccount is not null && password is not null
             && await guesses.ShouldRefuseAsync(guessAccount, address, password).ConfigureAwait(false);
         if (user is null || password is null || refused || !await _tokens.VerifyAsync(user.Id, password).ConfigureAwait(false))
@@ -197,6 +210,20 @@ public sealed class IrcSession : IDisposable
         {
             // A new IRC login replaces the old one: logged out properly, so it leaves its channels too.
             await SessionEnd.LogOutAsync(previous, scope.ServiceProvider, _logger, "relog").ConfigureAwait(false);
+        }
+        else if (_players.Bus is { Enabled: true } bus
+                 && _players.Directory is { } directory
+                 && await directory.WhereAsync(user.Id, cancellationToken).ConfigureAwait(false) is { } otherNode
+                 && otherNode != bus.NodeId)
+        {
+            var answer = await bus.AskAsync(
+                new TomYum.Server.Cluster.ClusterMessage(BanchoLoginHandler.ReplaceKind, UserId: user.Id, Text: "irc"),
+                otherNode, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            if (answer is { Flag: false })
+            {
+                await ErrorAsync("You're online in osu!; IRC and the game can't be used at the same time here.").ConfigureAwait(false);
+                return false;
+            }
         }
 
         _nick = IrcLine.Nick(user.Username);
@@ -359,7 +386,8 @@ public sealed class IrcSession : IDisposable
 
     private async Task NamesAsync(string name)
     {
-        if (Channel(name) is { } channel)
+        if (Channel(name) is { } channel
+            && (channel.Match is not { } room || _joined.Contains(channel.Name) || (_player is not null && MatchChat.IsReferee(room, _player))))
         {
             var nicks = channel.Members.Where(m => !m.IsRestricted).Select(m => IrcLine.Nick(m.Presence.Username)).ToList();
             foreach (var chunk in nicks.Chunk(40))
@@ -375,6 +403,8 @@ public sealed class IrcSession : IDisposable
             string topic;
             if (channel.Match is { } room)
             {
+                if (!_joined.Contains(channel.Name) && (_player is null || !MatchChat.IsReferee(room, _player)))
+                    return;
                 lock (room.SyncRoot)
                     topic = "Room: " + room.Name;
             }

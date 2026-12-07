@@ -95,6 +95,8 @@ public sealed class BanchoClusterLink : BackgroundService
         ArgumentNullException.ThrowIfNull(question);
         if (_registry.GetByUserId(question.UserId) is not { } online)
             return question with { Flag = true }; // already gone
+        if (string.Equals(question.Text, "irc", StringComparison.Ordinal) && !online.IsIrc)
+            return question with { Flag = false };
         if (!BanchoLoginHandler.MayReplace(online, question.Text ?? string.Empty, _time.GetUtcNow()))
             return question with { Flag = false };
         _logger.LogInformation("Cluster: user {UserId} logged in on {Node}; their session here is logged out.", question.UserId, question.FromNode);

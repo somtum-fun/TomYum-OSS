@@ -150,6 +150,7 @@ public static partial class DirectEndpoints
             mode = -1;
         if (!int.TryParse(context.Request.Query["p"].ToString(), out var page))
             page = 0;
+        page = Math.Clamp(page, 0, 1000);
 
         var qs = new StringBuilder("?amount=100&offset=");
         qs.Append((page * 100).ToString(CultureInfo.InvariantCulture));

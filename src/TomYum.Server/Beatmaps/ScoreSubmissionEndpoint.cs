@@ -596,7 +596,9 @@ public static class ScoreSubmissionEndpoint
         var prevAccuracy    = stats.Accuracy;
 
         stats.PlayCount++;
-        stats.TotalScore += scoreValue;
+        var failedHitSum = Math.Max(0L, (long)n300 + n100 + n50 + ngeki + nkatu);
+        var maxFailedScore = failedHitSum == 0 ? 100_000L : Math.Min(100_000_000L, 100_000L + failedHitSum * Math.Max(25L, maxCombo + 1L) * 50L);
+        stats.TotalScore += passed ? scoreValue : Math.Clamp(scoreValue, 0L, maxFailedScore);
 
         if (scoreStatus == ScoreStatus.Best)
         {

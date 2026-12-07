@@ -70,6 +70,24 @@ public sealed class PasswordGuessesTests
     }
 
     [Fact]
+    public async Task RepeatedWrongGuess_FromSecondAddress_CountsTowardAddressLimit()
+    {
+        var (hasher, _) = Guarded(new ManualClock());
+        using (PasswordGuesses.From("198.51.100.1"))
+        {
+            for (var i = 0; i < PasswordGuesses.AddressLimit; i++)
+                Assert.False(await hasher.VerifyAsync("sprayed", "stored-" + i));
+        }
+
+        using (PasswordGuesses.From("198.51.100.2"))
+        {
+            for (var i = 0; i < PasswordGuesses.AddressLimit; i++)
+                Assert.False(await hasher.VerifyAsync("sprayed", "stored-" + i));
+            Assert.False(await hasher.VerifyAsync(Right, "someone-else"));
+        }
+    }
+
+    [Fact]
     public async Task GuessesFromElsewhere_DontLockThePlayerOut()
     {
         // Guessing a player's password from another address (osu-rate.php?u=<name>&p=<anything>, ...)

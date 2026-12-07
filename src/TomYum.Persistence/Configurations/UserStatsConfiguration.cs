@@ -14,5 +14,6 @@ public sealed class UserStatsConfiguration : IEntityTypeConfiguration<UserStats>
         builder.HasKey(s => new { s.UserId, s.Mode });
         builder.Property(s => s.Accuracy).IsRequired();
         builder.Property(s => s.Pp).IsRequired();
+        builder.HasIndex(s => new { s.Mode, s.Pp });
     }
 }
