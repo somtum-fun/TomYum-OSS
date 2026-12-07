@@ -1,11 +1,16 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using TomYum.Domain.Entities;
 using TomYum.Domain.Enums;
 using TomYum.Domain.Repositories;
+using TomYum.Persistence.OsuWeb;
 using TomYum.Server.Beatmaps;
 using TomYum.Server.OsuWeb;
 
 namespace TomYum.Server.Admin;
+
+/// <summary>A beatmap status change refused by server policy (e.g. ranking an AI-generated set).</summary>
+public sealed class BeatmapStatusException(string message) : InvalidOperationException(message);
 
 /// <summary>What a staff status change did.</summary>
 /// <param name="SetId">The beatmap set.</param>
@@ -33,6 +38,9 @@ public sealed class BeatmapStatusChanger
     /// </summary>
     public const string ClearScoresOnRankKey = "Ranking:ClearScoresOnRank";
 
+    /// <summary>Refusal shown when someone tries to qualify, rank, approve, or love an AI-generated beatmapset.</summary>
+    public const string AiStatusRefusal = "This beatmap is marked as AI-generated and cannot be qualified, ranked, or loved.";
+
     /// <summary>The statuses staff can choose, by the name the panel sends.</summary>
     public static readonly IReadOnlyDictionary<string, RankedStatus> Statuses = new Dictionary<string, RankedStatus>(StringComparer.OrdinalIgnoreCase)
     {
@@ -41,6 +49,7 @@ public sealed class BeatmapStatusChanger
         ["qualified"] = RankedStatus.Qualified,
         ["loved"] = RankedStatus.Loved,
         ["pending"] = RankedStatus.Pending,
+        ["graveyard"] = RankedStatus.Pending,
     };
 
     private readonly BeatmapService _beatmaps;
@@ -50,6 +59,7 @@ public sealed class BeatmapStatusChanger
     private readonly ILogger<BeatmapStatusChanger> _logger;
     private readonly ScoreRecalculation? _recalculation;
     private readonly OsuWebInterop? _interop;
+    private readonly OsuWebDbContext? _osuWeb;
     private readonly bool _clearScoresOnRank;
 
     public BeatmapStatusChanger(
@@ -60,7 +70,8 @@ public sealed class BeatmapStatusChanger
         ILogger<BeatmapStatusChanger> logger,
         ScoreRecalculation? recalculation = null,
         OsuWebInterop? interop = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        OsuWebDbContext? osuWeb = null)
     {
         _clearScoresOnRank = configuration?.GetValue<bool?>(ClearScoresOnRankKey) ?? true;
         _beatmaps = beatmaps;
@@ -70,6 +81,7 @@ public sealed class BeatmapStatusChanger
         _logger = logger;
         _recalculation = recalculation;
         _interop = interop;
+        _osuWeb = osuWeb;
     }
 
     /// <summary>
@@ -82,6 +94,9 @@ public sealed class BeatmapStatusChanger
         var set = await LoadSetAsync(setId, cancellationToken).ConfigureAwait(false);
         if (set.Count == 0)
             return null;
+
+        if (status.HasLeaderboard() && await IsAiGeneratedAsync(setId, set, cancellationToken).ConfigureAwait(false))
+            throw new BeatmapStatusException(AiStatusRefusal);
 
         var changed = new List<Beatmap>();
         var newlyRanked = new List<Beatmap>();
@@ -125,6 +140,14 @@ public sealed class BeatmapStatusChanger
             _beatmaps.ClearStatusOverride(beatmap.Id);
 
         var fromApi = (await _beatmaps.FetchSetAsync(setId, cancellationToken).ConfigureAwait(false)).ToDictionary(b => b.Id);
+        if (targets.Any(b => fromApi.TryGetValue(b.Id, out var api) && api.Status.HasLeaderboard())
+            && await IsAiGeneratedAsync(setId, set, cancellationToken).ConfigureAwait(false))
+        {
+            foreach (var (id, status) in overrides.Where(o => o.Status is not null))
+                _beatmaps.SetStatusOverride(id, status!.Value);
+            throw new BeatmapStatusException(AiStatusRefusal);
+        }
+
         var changed = new List<Beatmap>();
         foreach (var beatmap in targets)
         {
@@ -200,6 +223,21 @@ public sealed class BeatmapStatusChanger
         foreach (var beatmap in await _beatmaps.FetchSetAsync(setId, cancellationToken).ConfigureAwait(false))
             await _repository.UpsertAsync(beatmap, cancellationToken).ConfigureAwait(false);
         return await _repository.GetBySetAsync(setId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> IsAiGeneratedAsync(int setId, IReadOnlyList<Beatmap> set, CancellationToken cancellationToken)
+    {
+        if (_osuWeb is not null)
+        {
+            var websiteAi = await _osuWeb.Beatmapsets.AsNoTracking()
+                .Where(s => s.BeatmapsetId == (uint)setId)
+                .Select(s => (bool?)s.AiGenerated)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (websiteAi is { } flagged)
+                return flagged;
+        }
+        return set.Any(b => b.Details?.AiGenerated == true);
     }
 
     private async Task ReindexAsync(int setId, CancellationToken cancellationToken)

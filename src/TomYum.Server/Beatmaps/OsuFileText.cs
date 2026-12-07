@@ -34,6 +34,10 @@ public sealed class OsuFileText
     /// <summary>Whether this looks like an osu! beatmap (starts with the format line).</summary>
     public bool IsBeatmap => _lines.FirstOrDefault(l => l.Trim().Length > 0)?.Trim().StartsWith("osu file format", StringComparison.Ordinal) == true;
 
+    /// <summary>Comment lines (<c>//...</c>) anywhere in the file, without the leading <c>//</c>.</summary>
+    public IEnumerable<string> Comments =>
+        _lines.Select(l => l.Trim()).Where(l => l.StartsWith("//", StringComparison.Ordinal)).Select(l => l[2..].Trim()).Where(l => l.Length > 0);
+
     /// <summary>A <c>key:value</c> field of a section (e.g. <c>Metadata</c>, <c>Version</c>), or null.</summary>
     public string? Get(string section, string key)
     {

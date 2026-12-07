@@ -115,7 +115,7 @@ public sealed class CustomBeatmapCatalog : IDisposable
     /// whose artist, title, creator or difficulty names contain every word of <paramref name="text"/>,
     /// newest first, from the <paramref name="skip"/>th on.
     /// </summary>
-    public async Task<IReadOnlyList<CustomSet>> SearchAsync(string? text, int? mode, int? apiStatus, int limit, bool includeImported = false, bool frozenOnly = false, int skip = 0, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<CustomSet>> SearchAsync(string? text, int? mode, int? apiStatus, int limit, bool includeImported = false, bool frozenOnly = false, int skip = 0, bool showAi = false, CancellationToken cancellationToken = default)
     {
         await using var scope = _scopes.CreateAsyncScope();
         if (scope.ServiceProvider.GetService<TomYumDbContext>() is not { } db)
@@ -133,6 +133,12 @@ public sealed class CustomBeatmapCatalog : IDisposable
             var deleted = await website.DeletedAsync(cancellationToken).ConfigureAwait(false);
             if (deleted.Count > 0)
                 query = query.Where(b => !deleted.Contains(b.SetId));
+        }
+        if (!showAi)
+        {
+            var aiSets = await AiSetIdsAsync(db, scope.ServiceProvider.GetService<TomYum.Persistence.OsuWeb.OsuWebDbContext>(), cancellationToken).ConfigureAwait(false);
+            if (aiSets.Count > 0)
+                query = query.Where(b => !aiSets.Contains(b.SetId));
         }
         if (mode is { } m and >= 0 and <= 3)
             query = query.Where(b => b.Mode == m);
@@ -159,6 +165,38 @@ public sealed class CustomBeatmapCatalog : IDisposable
 
         var maps = await db.Beatmaps.AsNoTracking().Where(b => setIds.Contains(b.SetId)).ToListAsync(cancellationToken).ConfigureAwait(false);
         return setIds.Select(id => ToSet(maps.Where(b => b.SetId == id).ToList())).ToList();
+    }
+
+    internal AsyncServiceScope CreateAsyncScope() => _scopes.CreateAsyncScope();
+
+    private static async Task<HashSet<int>> AiSetIdsAsync(TomYumDbContext db, TomYum.Persistence.OsuWeb.OsuWebDbContext? osuWeb, CancellationToken cancellationToken)
+    {
+        var aiSets = (await db.Database
+            .SqlQueryRaw<int>("SELECT DISTINCT SetId AS Value FROM beatmaps WHERE JSON_EXTRACT(Details, '$.AiGenerated') = true")
+            .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
+
+        if (osuWeb is not null)
+        {
+            if (aiSets.Count > 0)
+            {
+                var ids = string.Join(',', aiSets.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+#pragma warning disable EF1002 // only integers from our own query
+                var unmarked = await osuWeb.Database
+                    .SqlQueryRaw<uint>($"SELECT beatmapset_id AS Value FROM osu_beatmapsets WHERE beatmapset_id IN ({ids}) AND ai_generated = 0")
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+#pragma warning restore EF1002
+                foreach (var id in unmarked)
+                    aiSets.Remove((int)id);
+            }
+
+            var websiteAi = await osuWeb.Database
+                .SqlQueryRaw<uint>("SELECT beatmapset_id AS Value FROM osu_beatmapsets WHERE ai_generated = 1")
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var id in websiteAi)
+                aiSets.Add((int)id);
+        }
+
+        return aiSets;
     }
 
     /// <summary>

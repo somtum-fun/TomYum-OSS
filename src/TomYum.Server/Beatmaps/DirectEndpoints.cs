@@ -3,10 +3,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TomYum.Bancho;
 using TomYum.Domain.Entities;
 using TomYum.Domain.Repositories;
+using TomYum.Domain.Services;
+using TomYum.Persistence.OsuWeb;
 using TomYum.Server.Bancho;
 
 namespace TomYum.Server.Beatmaps;
@@ -170,10 +173,12 @@ public static partial class DirectEndpoints
             qs.Append(mirrorStatus.Value.ToString(CultureInfo.InvariantCulture));
         }
 
+        var showAi = await ShowsAiAsync(context, custom, cancellationToken).ConfigureAwait(false);
+
         // Like the game's beatmap listing (the website's): only the sets this server has, its own and the osu! ones it
         // has imported, not the whole mirror's. 100 a page; 101 tells the client there are more.
         IReadOnlyList<CustomSet> local = await custom.SearchAsync(isTab ? null : query, mode == -1 ? null : mode, mirrorStatus, 101,
-            includeImported: true, skip: page * 100, cancellationToken: cancellationToken).ConfigureAwait(false);
+            includeImported: true, skip: page * 100, showAi: showAi, cancellationToken: cancellationToken).ConfigureAwait(false);
         var more = local.Count > 100;
         local = local.Take(100).ToList();
         if (withoutMania)
@@ -187,6 +192,54 @@ public static partial class DirectEndpoints
         foreach (var set in local)
             lines.AppendLine(custom.ToDirectLine(set));
         return Results.Text(lines.ToString(), "text/plain");
+    }
+
+    private static readonly BcryptPasswordHasher DefaultPasswordHasher = new();
+
+    /// <summary>
+    /// Whether the authenticated osu!direct caller opted in to AI-generated beatmaps on the website
+    /// (<c>user_profile_customizations.options.beatmapset_show_ai = true</c>).
+    /// </summary>
+    private static async Task<bool> ShowsAiAsync(HttpContext context, CustomBeatmapCatalog custom, CancellationToken cancellationToken)
+    {
+        var username = context.Request.Query["u"].ToString();
+        var passwordMd5 = context.Request.Query["h"].ToString() is { Length: > 0 } h ? h : context.Request.Query["p"].ToString();
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(passwordMd5))
+            return false;
+
+        if (context.RequestServices?.GetService<IUserRepository>() is not null
+            && context.RequestServices.GetService<OsuWebDbContext>() is not null)
+        {
+            return await ShowsAiInScopeAsync(context.RequestServices, username, passwordMd5, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var scope = custom.CreateAsyncScope();
+        return await ShowsAiInScopeAsync(scope.ServiceProvider, username, passwordMd5, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> ShowsAiInScopeAsync(IServiceProvider services, string username, string passwordMd5, CancellationToken cancellationToken)
+    {
+        if (services.GetService<IUserRepository>() is not { } users || services.GetService<OsuWebDbContext>() is not { } osuWeb)
+            return false;
+        var passwords = services.GetService<IPasswordHasher>() ?? DefaultPasswordHasher;
+        if (await users.GetByUsernameAsync(username, cancellationToken).ConfigureAwait(false) is not { } user
+            || !await passwords.VerifyAsync(passwordMd5, user.PasswordBcrypt, cancellationToken).ConfigureAwait(false)
+            || !await AccountAccess.CanAuthenticateAsync(user, services, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        try
+        {
+            return await osuWeb.Database.SqlQueryRaw<long>(
+                    "SELECT COUNT(*) AS Value FROM user_profile_customizations WHERE user_id = {0} AND JSON_UNQUOTE(JSON_EXTRACT(options, '$.beatmapset_show_ai')) IN ('true', '1')",
+                    user.Id)
+                .SingleAsync(cancellationToken).ConfigureAwait(false) > 0;
+        }
+        catch (MySqlConnector.MySqlException ex) when (ex.ErrorCode == MySqlConnector.MySqlErrorCode.NoSuchTable)
+        {
+            return false;
+        }
     }
 
     /// <summary>The mirror is down: this server's own sets still show, else the client's error.</summary>

@@ -249,10 +249,20 @@ public sealed class CustomBeatmapImporter
         // Read before the maps are mirrored: their new status takes the set out of the graveyard.
         var revived = existing.Count > 0 && _website is not null
             && await _website.IsGraveyardedAsync(setId, cancellationToken).ConfigureAwait(false);
+        // Auto-detect AI generators in the uploaded .osz; on re-upload, keep osu-web's current ai_generated
+        // (so NAT+ unmarks aren't flipped back, while stripped generator tags stay marked) or existing Details.
+        var aiDetected = AiMapDetector.Detect(package.Maps.Select(m => m.File)) is not null;
+        var websiteAi = existing.Count > 0 && _website is not null
+            ? await _website.IsAiGeneratedAsync(setId, cancellationToken).ConfigureAwait(false)
+            : null;
+        bool? aiGenerated = aiDetected ? true
+            : websiteAi is not null ? websiteAi
+            : existing.Any(b => b.Details?.AiGenerated == true) ? true
+            : null;
         // The old preview goes now; the new one is made once the gate is let go (SavePreviewAsync).
         await _store.SaveAsync(setId, archive, package.Background, song: null, cancellationToken).ConfigureAwait(false);
 
-        var maps = ids.Select(m => (m.Map, Beatmap: ToBeatmap(m.Map.File, m.Id, setId, OsuFileText.Md5(m.Bytes), package.HasStoryboardFile, target, now), m.Bytes)).ToList();
+        var maps = ids.Select(m => (m.Map, Beatmap: ToBeatmap(m.Map.File, m.Id, setId, OsuFileText.Md5(m.Bytes), package.HasStoryboardFile, target, now, aiGenerated), m.Bytes)).ToList();
         var difficulties = new List<CustomUploadDifficulty>();
         foreach (var (_, beatmap, bytes) in maps)
         {
@@ -393,7 +403,7 @@ public sealed class CustomBeatmapImporter
             ? mapper.Id
             : uploaderId;
 
-    private static Beatmap ToBeatmap(OsuFileText file, int id, int setId, string md5, bool storyboardFile, int apiStatus, DateTimeOffset now)
+    private static Beatmap ToBeatmap(OsuFileText file, int id, int setId, string md5, bool storyboardFile, int apiStatus, DateTimeOffset now, bool? aiGenerated = null)
     {
         var objects = file.HitObjects;
         var events = file.EventKinds;
@@ -428,6 +438,7 @@ public sealed class CustomBeatmapImporter
                 Source = file.Get("Metadata", "Source") ?? string.Empty,
                 Tags = file.Get("Metadata", "Tags") ?? string.Empty,
                 Video = events.Video,
+                AiGenerated = aiGenerated,
                 Storyboard = events.Storyboard || storyboardFile,
             },
         };

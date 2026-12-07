@@ -231,6 +231,7 @@ CREATE TABLE osu_beatmapsets (
   queued_at timestamp NULL DEFAULT NULL,
   storyboard_hash varchar(32) NULL,
   nsfw tinyint(1) NOT NULL DEFAULT 0,
+  ai_generated tinyint(1) NOT NULL DEFAULT 0,
   anime_cover tinyint(1) NOT NULL DEFAULT 0,
   track_id int unsigned NULL,
   spotlight tinyint(1) NOT NULL DEFAULT 0,
@@ -1004,7 +1005,7 @@ CREATE TABLE beatmapset_events (
   id bigint unsigned NOT NULL AUTO_INCREMENT,
   beatmapset_id mediumint unsigned NOT NULL,
   user_id int unsigned DEFAULT NULL,
-  `type` enum('nominate','qualify','disqualify','approve','rank','kudosu_allow','kudosu_deny','kudosu_gain','kudosu_lost','issue_resolve','issue_reopen','discussion_delete','discussion_restore','discussion_post_delete','discussion_post_restore','kudosu_recalculate','nomination_reset','love','discussion_lock','discussion_unlock','genre_edit','language_edit','remove_from_loved','nsfw_toggle','beatmap_owner_change','nomination_reset_received','offset_edit','tags_edit') DEFAULT NULL,
+  `type` enum('nominate','qualify','disqualify','approve','rank','kudosu_allow','kudosu_deny','kudosu_gain','kudosu_lost','issue_resolve','issue_reopen','discussion_delete','discussion_restore','discussion_post_delete','discussion_post_restore','kudosu_recalculate','nomination_reset','love','discussion_lock','discussion_unlock','genre_edit','language_edit','remove_from_loved','nsfw_toggle','ai_toggle','beatmap_owner_change','nomination_reset_received','offset_edit','tags_edit') DEFAULT NULL,
   comment text,
   created_at timestamp NULL DEFAULT NULL,
   updated_at timestamp NULL DEFAULT NULL,
@@ -1013,6 +1014,19 @@ CREATE TABLE beatmapset_events (
 
 -- Ids up to BanchoBot's (3) are reserved, like on a real server; players start at 4.
 ALTER TABLE phpbb_users AUTO_INCREMENT = 4;
+
+-- User profile/site options (osu-web migrations 2015_07_09..2024_03_14).
+DROP TABLE IF EXISTS user_profile_customizations;
+CREATE TABLE user_profile_customizations (
+  id int unsigned NOT NULL AUTO_INCREMENT,
+  user_id int unsigned NOT NULL DEFAULT 0,
+  extras_order varchar(255) NULL,
+  options json NULL,
+  created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY user_profile_customizations_user_id_unique (user_id)
+) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- osu-web's osu_user_security (2015_01_01 base_tables, 2020_05_15 sync_structure): stable devices,
 -- verified on the website (OsuWebClientVerification).

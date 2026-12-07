@@ -139,6 +139,7 @@ public sealed class OsuWebDbContext : DbContext
             set.Property(s => s.Tags).HasColumnName("tags");
             set.Property(s => s.Video).HasColumnName("video");
             set.Property(s => s.Nsfw).HasColumnName("nsfw");
+            set.Property(s => s.AiGenerated).HasColumnName("ai_generated");
             set.Property(s => s.Storyboard).HasColumnName("storyboard");
         });
 

@@ -93,7 +93,11 @@ public sealed class BeatmapRepository : IBeatmapRepository
             if (beatmap.OsuApiStatus is not null)
                 existing.OsuApiStatus = beatmap.OsuApiStatus;
             if (beatmap.Details is not null)
+            {
+                if (existing.Details?.AiGenerated == true && beatmap.Details.AiGenerated is null)
+                    beatmap.Details.AiGenerated = true;
                 existing.Details = beatmap.Details;
+            }
         }
 
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

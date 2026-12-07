@@ -32,6 +32,7 @@ public sealed class MapCommands
         ["loved"] = "loved",
         ["unrank"] = "pending",
         ["pending"] = "pending",
+        ["graveyard"] = "pending",
         ["reset"] = BeatmapStatusChanger.UnlockName,
         ["bancho"] = BeatmapStatusChanger.UnlockName,
     };
@@ -134,9 +135,17 @@ public sealed class MapCommands
             return "I don't know that map. /np it from the song select or while playing.";
         IReadOnlyCollection<int>? only = wholeSet ? null : [beatmap!.Id];
 
-        var result = status == BeatmapStatusChanger.UnlockName
-            ? await changer.UnlockAsync(setId, only, caller.UserId, cancellationToken).ConfigureAwait(false)
-            : await changer.ChangeAsync(setId, BeatmapStatusChanger.Statuses[status], only, caller.UserId, cancellationToken).ConfigureAwait(false);
+        BeatmapStatusChangeResult? result;
+        try
+        {
+            result = status == BeatmapStatusChanger.UnlockName
+                ? await changer.UnlockAsync(setId, only, caller.UserId, cancellationToken).ConfigureAwait(false)
+                : await changer.ChangeAsync(setId, BeatmapStatusChanger.Statuses[status], only, caller.UserId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (BeatmapStatusException ex)
+        {
+            return ex.Message;
+        }
         if (result is null)
             return "That set isn't on the server or on osu!.";
 

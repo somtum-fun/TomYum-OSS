@@ -44,6 +44,16 @@ public sealed class OsuWebCustomSets
         return approved is [-2];
     }
 
+    /// <summary>Whether the set is marked AI-generated on the website, or null when the set isn't there.</summary>
+    public async Task<bool?> IsAiGeneratedAsync(int setId, CancellationToken cancellationToken = default)
+    {
+        var rows = await _db.Database
+            .SqlQuery<int>($"SELECT ai_generated AS Value FROM osu_beatmapsets WHERE beatmapset_id = {setId}")
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0] != 0;
+    }
+
     /// <summary>
     /// Finishes an upload the mirror has written: <paramref name="ownerId"/> owns the set, the cover
     /// is marked as updated (or absent), and difficulties of the set not in <paramref name="beatmapIds"/>

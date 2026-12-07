@@ -56,6 +56,9 @@ public sealed class BeatmapDetails
     /// <summary>The set has explicit content (osu!'s <c>nsfw</c>): the website asks before showing it.</summary>
     public bool? Nsfw { get; set; }
 
+    /// <summary>The set is AI-generated (detected on upload or marked on the website).</summary>
+    public bool? AiGenerated { get; set; }
+
     /// <summary>Whether the set has a storyboard.</summary>
     public bool? Storyboard { get; set; }
 
