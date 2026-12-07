@@ -158,7 +158,9 @@ public class LegacyScoreRulesTests
         Assert.Equal(new TouchVerdict(0, TouchChange.None, 0), LegacyScoreRules.DecideTouch(0, today, Glides(), Layout()));
         Assert.Equal(new TouchVerdict(td, TouchChange.ClientOnly, 0), LegacyScoreRules.DecideTouch(td, today, Glides(), Layout()));
         Assert.Equal(TouchChange.None, LegacyScoreRules.DecideTouch((int)Mods.Autopilot, today, Taps(), Layout()).Change);
-        Assert.Equal(TouchChange.None, LegacyScoreRules.DecideTouch(0, today, Taps(), layout: null).Change); // map unknown: the client's word
+        // Map unknown: stable's rule can't count, but presses that are a still cursor jumping to the tap still tell.
+        Assert.Equal(TouchChange.Added, LegacyScoreRules.DecideTouch(0, today, Taps(), layout: null).Change);
+        Assert.Equal(TouchChange.None, LegacyScoreRules.DecideTouch(0, today, Glides(), layout: null).Change);
     }
 
     [Fact]

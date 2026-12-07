@@ -20,6 +20,8 @@ public static class LegacyScoreRules
     private const double MaxSettleDistance = 10.0;
     private const int MaxPressDelayMs = 100;
     private const int MinTouchJumps = 11; // osu!stable: jumpCount > 10.0
+    private const int MinTeleportPresses = 10;
+    private const double MinTeleportJump = 25.0;
     private const double StablePressWindowMs = 74; // Player.UpdateTouchDeviceFlag: GameBase.Time - lastPressTime < 74
     private const long MaxDecompressedReplayBytes = 16 * 1024 * 1024;
 
@@ -160,11 +162,12 @@ public static class LegacyScoreRules
     }
 
     /// <summary>
-    /// Touch Device as the server decides it for an osu! play (not Autopilot, which is never touch). Builds from
-    /// before 2014 (no Touch Device of their own) get the replay-only check. Later builds are judged by stable's own
+    /// Touch Device as the server decides it for an osu! play (not Autopilot, which is never touch). Any build whose
+    /// presses are mostly a still cursor jumping to the press gets it (<see cref="IsTeleportTapping"/>). Builds from
+    /// before 2014 (no Touch Device of their own) otherwise get the replay-only check. Later builds are judged by stable's own
     /// rule with the map (<see cref="TouchJumps"/>): more than 10 taps adds it when the client missed it (the client
     /// sometimes does). When the client set it and the replay shows no tap at all, it stays: replays have fewer
-    /// frames than the client checks, and on somtum.fun's replays (2026-11-02) such plays came from players who
+    /// frames than the client checks, and on one server's replays (2026-11-02) such plays came from players who
     /// play touch, so taking it off would have raised real touch plays' pp; it's reported instead.
     /// </summary>
     /// <param name="mods">The play's mods.</param>
@@ -177,6 +180,17 @@ public static class LegacyScoreRules
         const int touch = (int)TomYum.Bancho.Mods.TouchDevice;
         if ((mods & (int)TomYum.Bancho.Mods.Autopilot) != 0)
             return new TouchVerdict(mods, TouchChange.None, null);
+        var verdict = DecideTouchByStableRule(mods, build, frameText, layout);
+        // A touchscreen's own signature, on any build and without the map: most presses come with the cursor jumping
+        // from where it sat dead still (TeleportPresses). Stable's rule misses it on maps whose circles are close.
+        if (verdict.Change == TouchChange.None && (mods & touch) == 0 && IsTeleportTapping(frameText))
+            return new TouchVerdict(mods | touch, TouchChange.Added, verdict.Jumps);
+        return verdict;
+    }
+
+    private static TouchVerdict DecideTouchByStableRule(int mods, ClientBuild build, string? frameText, TomYum.Performance.TouchLayout? layout)
+    {
+        const int touch = (int)TomYum.Bancho.Mods.TouchDevice;
         var clientSet = (mods & touch) != 0;
         if (build.IsBefore(NoVideoUntil))
             return !clientSet && IsTouchDeviceFrames(frameText)
@@ -191,6 +205,41 @@ public static class LegacyScoreRules
         if (clientSet && jumps == 0 && layout.Circles.Count >= MinTouchJumps && HasPresses(frameText))
             return new TouchVerdict(mods, TouchChange.ClientOnly, jumps);
         return new TouchVerdict(mods, TouchChange.None, jumps);
+    }
+
+    /// <summary>
+    /// The presses in a replay (from the map's start on), and how many of them came with the cursor jumping at least
+    /// 25 osu!px in that frame from where it sat dead still (the frame before didn't move at all). A finger lands where
+    /// it taps; a mouse moves to the circle and slows down onto it. On one server's 7,098 osu! replays (2026-12-01),
+    /// plays without Touch Device had under 20% of such presses, touchscreen plays 70% and more.
+    /// </summary>
+    /// <param name="frameText">The comma-separated <c>w|x|y|z</c> frame string.</param>
+    public static (int Presses, int Teleports) TeleportPresses(string? frameText)
+    {
+        if (string.IsNullOrEmpty(frameText))
+            return (0, 0);
+        var frames = ParseFrames(frameText);
+        int presses = 0, teleports = 0;
+        for (var i = 2; i < frames.Count; i++)
+        {
+            var curr = frames[i];
+            var prev = frames[i - 1];
+            if (curr.Time < 0 || ((curr.Keys & ~prev.Keys) & ClickKeys) == 0)
+                continue;
+            presses++;
+            var before = frames[i - 2];
+            if (Distance(prev.X, prev.Y, curr.X, curr.Y) >= MinTeleportJump && Distance(before.X, before.Y, prev.X, prev.Y) == 0)
+                teleports++;
+        }
+        return (presses, teleports);
+    }
+
+    /// <summary>Whether at least half of a replay's presses (10 or more) are <see cref="TeleportPresses"/>: a touchscreen.</summary>
+    /// <param name="frameText">The comma-separated <c>w|x|y|z</c> frame string.</param>
+    public static bool IsTeleportTapping(string? frameText)
+    {
+        var (presses, teleports) = TeleportPresses(frameText);
+        return presses >= MinTeleportPresses && teleports * 2 >= presses;
     }
 
     /// <summary>Whether a circle can be hit at <paramref name="time"/> where the cursor is (stable's <c>FindCircleAt</c>, hittable range only).</summary>
