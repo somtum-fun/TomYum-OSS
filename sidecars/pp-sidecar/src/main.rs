@@ -23,7 +23,12 @@ use akatsuki_pp::{Beatmap, Difficulty, GameMods, Performance};
 use akatsuki_pp::model::mode::GameMode;
 use axum::http::StatusCode;
 use axum::{extract::State, routing::post, Json, Router};
-use rosu_mods::{GameMod, GameMode as ModsMode, GameModsIntermode};
+use rosu_mods::{
+    generated_mods::{
+        DifficultyAdjustCatch, DifficultyAdjustMania, DifficultyAdjustOsu, DifficultyAdjustTaiko,
+    },
+    GameMod, GameMode as ModsMode, GameModsIntermode,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -55,6 +60,19 @@ struct PpRequest {
     // A lazer rate mod's own speed (DT/NC at 1.01x-2x, HT/DC at 0.5x-0.99x); none: the mod's usual.
     #[serde(default)]
     clock_rate: Option<f64>,
+    // Lazer Difficulty Adjust (DA) overrides; none: map's own stats (with HR/EZ if set).
+    #[serde(default)]
+    cs: Option<f32>,
+    #[serde(default)]
+    ar: Option<f32>,
+    #[serde(default)]
+    od: Option<f32>,
+    #[serde(default)]
+    hp: Option<f32>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Debug, Serialize)]
@@ -66,6 +84,10 @@ struct PpResponse {
     // sidecar takes clockRate apart from an older one that ignores it).
     #[serde(skip_serializing_if = "Option::is_none")]
     clock_rate: Option<f64>,
+    // True when any DA (cs/ar/od/hp) override from the request was applied (so TomYum can reject an older
+    // sidecar that would otherwise ignore DA and pay full unadjusted pp).
+    #[serde(skip_serializing_if = "is_false")]
+    difficulty_adjusted: bool,
 }
 
 #[derive(Clone)]
@@ -171,17 +193,93 @@ fn custom_rate(mods: u32, clock_rate: Option<f64>) -> Option<f64> {
     ((rate - usual).abs() > 1e-9).then_some(rate)
 }
 
-/// The legacy mods as lazer mods with the rate mod at `rate`: osu_2019 takes its clock rate from the mods.
-fn mods_at_rate(mods: u32, rate: f64) -> GameMods {
-    let mut lazer = GameModsIntermode::from_bits(mods).with_mode(ModsMode::Osu);
-    for m in lazer.iter_mut() {
-        match m {
-            GameMod::DoubleTimeOsu(m) => m.speed_change = Some(rate),
-            GameMod::NightcoreOsu(m) => m.speed_change = Some(rate),
-            GameMod::HalfTimeOsu(m) => m.speed_change = Some(rate),
-            GameMod::DaycoreOsu(m) => m.speed_change = Some(rate),
-            _ => {}
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct DaSettings {
+    cs: Option<f32>,
+    ar: Option<f32>,
+    od: Option<f32>,
+    hp: Option<f32>,
+}
+
+impl DaSettings {
+    fn from_req(req: &PpRequest) -> Self {
+        let clamp = |v: Option<f32>| v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 11.0));
+        Self {
+            cs: clamp(req.cs),
+            ar: clamp(req.ar),
+            od: clamp(req.od),
+            hp: clamp(req.hp),
         }
+    }
+
+    fn any(self) -> bool {
+        self.cs.is_some() || self.ar.is_some() || self.od.is_some() || self.hp.is_some()
+    }
+}
+
+fn mods_mode(target: GameMode) -> ModsMode {
+    match target {
+        GameMode::Osu => ModsMode::Osu,
+        GameMode::Taiko => ModsMode::Taiko,
+        GameMode::Catch => ModsMode::Catch,
+        GameMode::Mania => ModsMode::Mania,
+    }
+}
+
+/// The legacy mods as lazer mods with optional custom rate and Difficulty Adjust overrides.
+fn build_mods(target: GameMode, mods: u32, rate: Option<f64>, da: DaSettings) -> GameMods {
+    let mut lazer = GameModsIntermode::from_bits(mods).with_mode(mods_mode(target));
+    if let Some(rate) = rate {
+        for m in lazer.iter_mut() {
+            match m {
+                GameMod::DoubleTimeOsu(m) => m.speed_change = Some(rate),
+                GameMod::NightcoreOsu(m) => m.speed_change = Some(rate),
+                GameMod::HalfTimeOsu(m) => m.speed_change = Some(rate),
+                GameMod::DaycoreOsu(m) => m.speed_change = Some(rate),
+                GameMod::DoubleTimeTaiko(m) => m.speed_change = Some(rate),
+                GameMod::NightcoreTaiko(m) => m.speed_change = Some(rate),
+                GameMod::HalfTimeTaiko(m) => m.speed_change = Some(rate),
+                GameMod::DaycoreTaiko(m) => m.speed_change = Some(rate),
+                GameMod::DoubleTimeCatch(m) => m.speed_change = Some(rate),
+                GameMod::NightcoreCatch(m) => m.speed_change = Some(rate),
+                GameMod::HalfTimeCatch(m) => m.speed_change = Some(rate),
+                GameMod::DaycoreCatch(m) => m.speed_change = Some(rate),
+                GameMod::DoubleTimeMania(m) => m.speed_change = Some(rate),
+                GameMod::NightcoreMania(m) => m.speed_change = Some(rate),
+                GameMod::HalfTimeMania(m) => m.speed_change = Some(rate),
+                GameMod::DaycoreMania(m) => m.speed_change = Some(rate),
+                _ => {}
+            }
+        }
+    }
+    if da.any() {
+        let da_mod = match target {
+            GameMode::Osu => GameMod::DifficultyAdjustOsu(DifficultyAdjustOsu {
+                circle_size: da.cs.map(f64::from),
+                approach_rate: da.ar.map(f64::from),
+                overall_difficulty: da.od.map(f64::from),
+                drain_rate: da.hp.map(f64::from),
+                ..DifficultyAdjustOsu::default()
+            }),
+            GameMode::Taiko => GameMod::DifficultyAdjustTaiko(DifficultyAdjustTaiko {
+                overall_difficulty: da.od.map(f64::from),
+                drain_rate: da.hp.map(f64::from),
+                ..DifficultyAdjustTaiko::default()
+            }),
+            GameMode::Catch => GameMod::DifficultyAdjustCatch(DifficultyAdjustCatch {
+                circle_size: da.cs.map(f64::from),
+                approach_rate: da.ar.map(f64::from),
+                overall_difficulty: da.od.map(f64::from),
+                drain_rate: da.hp.map(f64::from),
+                ..DifficultyAdjustCatch::default()
+            }),
+            GameMode::Mania => GameMod::DifficultyAdjustMania(DifficultyAdjustMania {
+                overall_difficulty: da.od.map(f64::from),
+                drain_rate: da.hp.map(f64::from),
+                ..DifficultyAdjustMania::default()
+            }),
+        };
+        lazer.insert(da_mod);
     }
     lazer.into()
 }
@@ -189,6 +287,8 @@ fn mods_at_rate(mods: u32, rate: f64) -> GameMods {
 async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String> {
     let bytes = fetch_osu(state, req.beatmap_id).await?;
     let rate = custom_rate(req.mods, req.clock_rate);
+    let da = DaSettings::from_req(req);
+    let difficulty_adjusted = da.any();
 
     let mut map = Beatmap::from_bytes(&bytes).map_err(|e| e.to_string())?;
     let target = game_mode(req.mode);
@@ -197,6 +297,12 @@ async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String
         map.convert_mut(target, &req.mods.into())
             .map_err(|e| format!("convert to {:?} failed: {e:?}", target))?;
     }
+
+    let mods = if rate.is_some() || difficulty_adjusted {
+        build_mods(target, req.mods, rate, da)
+    } else {
+        req.mods.into()
+    };
 
     // osu! Relax: Akatsuki's relax algorithm, with its own star rating.
     const RELAX: u32 = 1 << 7;
@@ -207,10 +313,6 @@ async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String
         let (n100, n50) = (req.n100.min(objects), req.n50.min(objects));
         let n_miss = req.n_miss.min(objects);
         let n300 = req.n300.min(objects.saturating_sub(n100 + n50 + n_miss));
-        let mods = match rate {
-            Some(rate) => mods_at_rate(req.mods, rate),
-            None => req.mods.into(),
-        };
         let mut calc = OsuPP::from_map(&map)
             .mods(mods)
             .combo(req.max_combo)
@@ -222,10 +324,15 @@ async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String
             calc = calc.passed_objects((n300 + n100 + n50 + n_miss).min(objects));
         }
         let perf = calc.calculate();
-        return Ok(PpResponse { pp: perf.pp, star_rating: perf.difficulty.stars, clock_rate: rate });
+        return Ok(PpResponse {
+            pp: perf.pp,
+            star_rating: perf.difficulty.stars,
+            clock_rate: rate,
+            difficulty_adjusted,
+        });
     }
 
-    let mut diff = Difficulty::new().mods(req.mods).lazer(req.lazer);
+    let mut diff = Difficulty::new().mods(mods.clone()).lazer(req.lazer);
     if let Some(rate) = rate {
         diff = diff.clock_rate(rate);
     }
@@ -245,7 +352,7 @@ async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String
         }
     }
     let perf = perf
-        .mods(req.mods)
+        .mods(mods)
         .combo(req.max_combo)
         .n300(req.n300)
         .n100(req.n100)
@@ -255,7 +362,12 @@ async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String
         .misses(req.n_miss)
         .calculate();
 
-    Ok(PpResponse { pp: perf.pp(), star_rating: stars, clock_rate: rate })
+    Ok(PpResponse {
+        pp: perf.pp(),
+        star_rating: stars,
+        clock_rate: rate,
+        difficulty_adjusted,
+    })
 }
 
 async fn health() -> &'static str {
@@ -327,12 +439,24 @@ mod tests {
 
     #[test]
     fn a_nan_or_infinite_result_is_a_failure_not_null() {
-        let resp = |pp: f64, star_rating: f64| PpResponse { pp, star_rating, clock_rate: None };
+        let resp = |pp: f64, star_rating: f64| PpResponse { pp, star_rating, clock_rate: None, difficulty_adjusted: false };
         assert!(finite(resp(123.4, 5.6)).is_ok());
         assert!(finite(resp(0.0, 0.0)).is_ok());
         assert!(finite(resp(f64::NAN, 5.6)).is_err());
         assert!(finite(resp(f64::INFINITY, 5.6)).is_err());
         assert!(finite(resp(123.4, f64::NAN)).is_err());
+    }
+
+    #[test]
+    fn difficulty_adjust_lowers_osu_relax_stars_for_giant_circles() {
+        let osu_file = b"osu file format v14\n\n[Metadata]\nTitle:Test\nArtist:Test\nCreator:Test\nVersion:Test\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:5\nOverallDifficulty:8\nApproachRate:9\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,300,4,1,0,100,1,0\n\n[HitObjects]\n64,64,0,1,0,0:0:0:0:\n448,320,150,1,0,0:0:0:0:\n64,320,300,1,0,0:0:0:0:\n448,64,450,1,0,0:0:0:0:\n64,64,600,1,0,0:0:0:0:\n448,320,750,1,0,0:0:0:0:\n";
+        let map = Beatmap::from_bytes(osu_file).expect("valid osu");
+        let base_mods = build_mods(GameMode::Osu, RX | DOUBLE_TIME, None, DaSettings::default());
+        let da_mods = build_mods(GameMode::Osu, RX | DOUBLE_TIME, None, DaSettings { cs: Some(1.8), ar: Some(9.1), od: None, hp: None });
+        let base = OsuPP::from_map(&map).mods(base_mods).combo(6).n300(6).calculate();
+        let da = OsuPP::from_map(&map).mods(da_mods).combo(6).n300(6).calculate();
+        assert!(da.difficulty.stars < base.difficulty.stars, "expected DA CS 1.8 stars ({}) < CS 5 stars ({})", da.difficulty.stars, base.difficulty.stars);
+        assert!(da.pp < base.pp, "expected DA CS 1.8 pp ({}) < CS 5 pp ({})", da.pp, base.pp);
     }
 
     #[test]

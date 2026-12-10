@@ -40,6 +40,7 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
 {
     private const double chord_window = 15;
     private const double hold_min_duration = 100;
+    private const int max_judged_objects = 500_000;
 
     private readonly double scale;
 
@@ -58,16 +59,33 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
 
         void add(HitObject h)
         {
+            if (list.Count >= max_judged_objects)
+                return;
+
             if (h.Judgement.MaxResult.IsBasic())
+            {
                 list.Add(h);
+                if (list.Count >= max_judged_objects)
+                    return;
+            }
+
             foreach (var nested in h.NestedHitObjects)
+            {
                 add(nested);
+                if (list.Count >= max_judged_objects)
+                    return;
+            }
         }
 
         foreach (var h in hitObjects)
+        {
             add(h);
+            if (list.Count >= max_judged_objects)
+                break;
+        }
 
-        return list.OrderBy(h => h.StartTime).ToList();
+        list.Sort((a, b) => a.StartTime.CompareTo(b.StartTime));
+        return list;
     }
 
     /// <summary>How many judgements of the map affect combo.</summary>

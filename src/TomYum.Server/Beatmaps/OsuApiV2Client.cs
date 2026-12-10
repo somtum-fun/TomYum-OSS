@@ -43,6 +43,7 @@ public sealed class OsuApiV2Client
     private static readonly SemaphoreSlim TokenLock = new(1, 1);
     private static string? _token;
     private static DateTimeOffset _tokenExpires;
+    private static DateTimeOffset _authBackoffUntil;
 
     public OsuApiV2Client(HttpClient http, OsuApiOptions options, ILogger<OsuApiV2Client> logger, BeatmapMirror? mirror = null)
     {
@@ -85,6 +86,26 @@ public sealed class OsuApiV2Client
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {
             _logger.LogWarning(ex, "osu! API v2 lookup failed for beatmap set {SetId}.", setId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// An osu! player's avatar by their name (<c>/api/v2/users/@name</c>); null when not configured, no such player, or the request
+    /// fails (logged).
+    /// </summary>
+    public async Task<string?> GetAvatarUrlAsync(string username, CancellationToken cancellationToken = default)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(username))
+            return null;
+        try
+        {
+            using var json = await GetJsonAsync($"api/v2/users/@{Uri.EscapeDataString(username)}/osu?key=username", cancellationToken).ConfigureAwait(false);
+            return json?.RootElement.TryGetProperty("avatar_url", out var avatar) == true && avatar.GetString() is { Length: > 0 } url ? url : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "osu! API v2: couldn't get {Username}'s avatar.", username);
             return null;
         }
     }
@@ -245,23 +266,55 @@ public sealed class OsuApiV2Client
 
     private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await GetTokenAsync(cancellationToken).ConfigureAwait(false));
-        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-            return null;
-        response.EnsureSuccessStatusCode();
-        return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var token = await GetTokenAsync(cancellationToken).ConfigureAwait(false);
+            if (token is null)
+                return null;
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return null;
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && attempt == 0)
+            {
+                InvalidateToken(token);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        return null;
     }
 
-    private async Task<string> GetTokenAsync(CancellationToken cancellationToken)
+    private static void InvalidateToken(string failedToken)
+    {
+        TokenLock.Wait();
+        try
+        {
+            if (string.Equals(_token, failedToken, StringComparison.Ordinal))
+            {
+                _token = null;
+                _tokenExpires = DateTimeOffset.MinValue;
+            }
+        }
+        finally
+        {
+            TokenLock.Release();
+        }
+    }
+
+    private async Task<string?> GetTokenAsync(CancellationToken cancellationToken)
     {
         await TokenLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_token is not null && DateTimeOffset.UtcNow < _tokenExpires)
+            var now = DateTimeOffset.UtcNow;
+            if (_token is not null && now < _tokenExpires)
                 return _token;
+            if (now < _authBackoffUntil)
+                return null;
 
             using var response = await _http.PostAsync("oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -270,12 +323,18 @@ public sealed class OsuApiV2Client
                 ["grant_type"] = "client_credentials",
                 ["scope"] = "public",
             }), cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                _authBackoffUntil = now.AddMinutes(5);
+                _logger.LogWarning("osu! API v2 OAuth client credentials rejected (401); pausing lookups for 5 minutes.");
+                return null;
+            }
             response.EnsureSuccessStatusCode();
             var token = await response.Content.ReadFromJsonAsync<TokenResponse>(cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("osu! returned no token.");
 
             _token = token.AccessToken;
-            _tokenExpires = DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, token.ExpiresIn - 60));
+            _tokenExpires = now.AddSeconds(Math.Max(60, token.ExpiresIn - 60));
             return _token;
         }
         finally

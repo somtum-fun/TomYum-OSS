@@ -56,10 +56,27 @@ public sealed class BeatmapRepository : IBeatmapRepository
             .ExecuteUpdateAsync(b => b.SetProperty(x => x.StatusFrozen, false), cancellationToken)
             .ConfigureAwait(false) > 0;
 
+    // Serialize concurrent in-process upserts for the same beatmap id so EF Core does not log a
+    // duplicate-key Error before DuplicateKey.RetryAsync catches and retries it.
+    private static readonly SemaphoreSlim[] UpsertLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     /// <inheritdoc />
-    public Task UpsertAsync(Beatmap beatmap, CancellationToken cancellationToken = default) =>
-        // Two requests storing the same new map at once: the second updates what the first inserted.
-        DuplicateKey.RetryAsync(_db, () => UpsertOnceAsync(beatmap, cancellationToken));
+    public async Task UpsertAsync(Beatmap beatmap, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(beatmap);
+        var gate = UpsertLocks[(uint)beatmap.Id % (uint)UpsertLocks.Length];
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Two processes storing the same new map at once: the second updates what the first inserted.
+            await DuplicateKey.RetryAsync(_db, () => UpsertOnceAsync(beatmap, cancellationToken)).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
 
     private async Task UpsertOnceAsync(Beatmap beatmap, CancellationToken cancellationToken)
     {

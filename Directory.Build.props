@@ -37,7 +37,7 @@
       Product version. VersionSuffix marks pre-release builds (e.g. 0.0.1-dev); the SDK folds
       prefix+suffix into AssemblyInformationalVersion, which TomYumVersion reads at startup.
     -->
-    <VersionPrefix>1.5.0</VersionPrefix>
+    <VersionPrefix>1.5.1</VersionPrefix>
   </PropertyGroup>
 
   <!--

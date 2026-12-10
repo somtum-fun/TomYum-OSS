@@ -931,11 +931,15 @@ public sealed class OsuWebScoreMirror
             .Select(u => u.CountryAcronym).FirstOrDefaultAsync(cancellationToken)!;
     }
 
-    /// <summary>The osu-web copies of <paramref name="userId"/>'s scores (for re-indexing after a restriction change).</summary>
-    public async Task<IReadOnlyList<ulong>> GetLinkedScoreIdsAsync(int userId, CancellationToken cancellationToken = default) =>
-        await _tomyum.Database
-            .SqlQuery<ulong>($"SELECT l.OsuWebScoreId AS Value FROM osu_web_score_links l JOIN scores s ON s.Id = l.ScoreId WHERE s.UserId = {userId}")
+    /// <summary>All osu-web score ids for <paramref name="userId"/> (both mirrored stable and native lazer scores, for re-indexing after a restriction change).</summary>
+    public async Task<IReadOnlyList<ulong>> GetLinkedScoreIdsAsync(int userId, CancellationToken cancellationToken = default)
+    {
+        var uid = (uint)userId;
+        return await _osuWeb.Scores.AsNoTracking()
+            .Where(s => s.UserId == uid)
+            .Select(s => s.Id)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Deletes the osu-web copies of TomYum scores <paramref name="scoreIds"/> (and their links);

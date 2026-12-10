@@ -5,6 +5,18 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 
 ## Unreleased
 
+## 1.5.1 (2026-12-10)
+
+### Added
+- **Relax/Autopilot Difficulty Adjust (`DA`) pp support:** `HttpPerformanceCalculator` and `pp-sidecar` (`akatsuki-pp-rs`) now pass and apply `DA` (`circle_size`, `approach_rate`, `overall_difficulty`, `drain_rate`) overrides across all rulesets, with an explicit mod allowlist and response echo check so unmodeled lazer mods return `0 pp` instead of unadjusted pp.
+- **Lazer mod acronym filtering on Relax/Autopilot leaderboards:** `/_admin/mode-scores` now supports `modAcronyms` filtering against `Score.LazerScore` JSON.
+
+### Fixed
+- **Restricted lazer scores on leaderboards:** `OsuWebScoreMirror.GetLinkedScoreIdsAsync` now queries `osu.scores` directly so restricting or unrestricting a player re-indexes both mirrored stable and native lazer scores in search.
+- **Concurrent beatmap import race:** `BeatmapRepository.UpsertAsync` now serializes concurrent imports of the same beatmap id to prevent `Duplicate entry ... for key 'beatmaps.PRIMARY'` errors.
+- **osu! API v2 OAuth resilience:** `OsuApiV2Client` now invalidates cached tokens and retries once on `401`, with a 5-minute backoff on `oauth/token` `401` failures.
+- **Plara OOM guard:** `PlaraDifficultyCalculator.JudgedObjects` caps judged objects at 500,000 and sorts in-place to prevent out-of-memory errors on high-object-count custom ruleset maps.
+
 ## 1.5.0 (2026-12-07)
 
 ### Added

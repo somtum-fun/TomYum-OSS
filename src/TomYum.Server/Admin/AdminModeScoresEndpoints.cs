@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using TomYum.Domain.Entities;
 using TomYum.Domain.Enums;
@@ -5,6 +6,7 @@ using TomYum.Domain.Repositories;
 using TomYum.Domain.Services;
 using TomYum.Performance;
 using TomYum.Persistence;
+using TomYum.Persistence.OsuWeb;
 using TomYum.Server.Beatmaps;
 
 namespace TomYum.Server.Admin;
@@ -111,18 +113,18 @@ public static class AdminModeScoresEndpoints
     /// with no lazer plays (whose mods, like a custom DT speed, stable doesn't have).
     /// </summary>
     internal static Task<IResult> LeaderboardAsync(
-        int beatmapId, int mode, int? limit, int? viewerId, int? mods, string? sort, bool? stableOnly,
+        int beatmapId, int mode, int? limit, int? viewerId, int? mods, string? sort, bool? stableOnly, string? modAcronyms,
         TomYum.Domain.Repositories.IBeatmapRepository beatmaps, TomYumDbContext db, RestrictedUsers restricted, IConfiguration configuration, CancellationToken cancellationToken) =>
-        BoardAsync(beatmapId, mode, limit, viewerId, mods, sort == "score", stableOnly == true, null, beatmaps, db, restricted, configuration, cancellationToken);
+        BoardAsync(beatmapId, mode, limit, viewerId, mods, modAcronyms, sort == "score", stableOnly == true, null, beatmaps, db, restricted, configuration, cancellationToken);
 
     /// <summary>The same leaderboard with only <see cref="ModeLeaderboardPlayers.UserIds"/>'s plays (country, friends, team).</summary>
     internal static Task<IResult> PlayersLeaderboardAsync(
-        int beatmapId, int mode, int? limit, int? viewerId, int? mods, string? sort, bool? stableOnly, ModeLeaderboardPlayers players,
+        int beatmapId, int mode, int? limit, int? viewerId, int? mods, string? sort, bool? stableOnly, string? modAcronyms, ModeLeaderboardPlayers players,
         TomYum.Domain.Repositories.IBeatmapRepository beatmaps, TomYumDbContext db, RestrictedUsers restricted, IConfiguration configuration, CancellationToken cancellationToken) =>
-        BoardAsync(beatmapId, mode, limit, viewerId, mods, sort == "score", stableOnly == true, players.UserIds ?? [], beatmaps, db, restricted, configuration, cancellationToken);
+        BoardAsync(beatmapId, mode, limit, viewerId, mods, modAcronyms, sort == "score", stableOnly == true, players.UserIds ?? [], beatmaps, db, restricted, configuration, cancellationToken);
 
     private static async Task<IResult> BoardAsync(
-        int beatmapId, int mode, int? limit, int? viewerId, int? mods, bool byScore, bool stableOnly, IReadOnlyList<int>? userIds,
+        int beatmapId, int mode, int? limit, int? viewerId, int? mods, string? modAcronyms, bool byScore, bool stableOnly, IReadOnlyList<int>? userIds,
         TomYum.Domain.Repositories.IBeatmapRepository beatmaps, TomYumDbContext db, RestrictedUsers restricted, IConfiguration configuration, CancellationToken cancellationToken)
     {
         if (mode is < GameMode.RelaxOffset or > GameMode.AutopilotOffset + 3)
@@ -130,8 +132,27 @@ public static class AdminModeScoresEndpoints
         var beatmap = await beatmaps.GetByIdAsync(beatmapId, cancellationToken).ConfigureAwait(false);
         if (beatmap is null)
             return Results.Ok(new ModeLeaderboard([], null));
+        var wantedAcronyms = ParseModAcronyms(modAcronyms);
         if (stableOnly)
-            return Results.Ok(await StableBoardAsync(db, beatmap.Md5, mode, limit, viewerId, mods, byScore, userIds, restricted, configuration, cancellationToken).ConfigureAwait(false));
+            return Results.Ok(await StableBoardAsync(db, beatmap.Md5, mode, limit, viewerId, mods, wantedAcronyms, byScore, userIds, restricted, configuration, cancellationToken).ConfigureAwait(false));
+
+        var take = Math.Clamp(limit ?? 50, 1, 100);
+        if (wantedAcronyms is not null)
+        {
+            var all = await Board(db, beatmap.Md5, mode, null, userIds).ToListAsync(cancellationToken).ConfigureAwait(false);
+            var matched = all.Where(s => EffectiveModAcronyms(s, stableOnly: false).SetEquals(wantedAcronyms));
+            var orderedList = (byScore
+                ? matched.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => GameMode.BoardPp(s.Pp, s.BoardPp))
+                : matched.OrderByDescending(s => GameMode.BoardPp(s.Pp, s.BoardPp)).ThenByDescending(s => s.ScoreValue)).ToList();
+            var hiddenSet = restricted.Ids.Where(id => id != viewerId).ToHashSet();
+            var visibleList = orderedList.Where(s => !hiddenSet.Contains(s.UserId)).ToList();
+            var entriesList = visibleList.Take(take)
+                .Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration, onBoard: true))).ToList();
+            var mineEntry = entriesList.FirstOrDefault(e => e.UserId == viewerId);
+            if (mineEntry is null && viewerId is { } v && visibleList.FindIndex(s => s.UserId == v) is var at and >= 0 && visibleList[at].Passed)
+                mineEntry = new ModeLeaderboardEntry(at + 1, v, Describe(visibleList[at], mode, configuration, onBoard: true));
+            return Results.Ok(new ModeLeaderboard(entriesList, mineEntry, visibleList.Count));
+        }
 
         // As the in-game board (ScoreRepository.GetLeaderboardAsync): by pp (or by score when asked),
         // restricted players left out except to themselves.
@@ -140,7 +161,6 @@ public static class AdminModeScoresEndpoints
         var ordered = byScore
             ? visible.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp))
             : visible.OrderByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp)).ThenByDescending(s => s.ScoreValue);
-        var take = Math.Clamp(limit ?? 50, 1, 100);
         var top = await ordered.Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
         var entries = top.Select((s, i) => new ModeLeaderboardEntry(i + 1, s.UserId, Describe(s, mode, configuration, onBoard: true))).ToList();
         // A short board is all of it; a full one is counted.
@@ -168,7 +188,7 @@ public static class AdminModeScoresEndpoints
     /// Best unless that's a lazer play, then their best earlier stable one (ScoreRepository's stable boards).
     /// </summary>
     private static async Task<ModeLeaderboard> StableBoardAsync(
-        TomYumDbContext db, string md5, int mode, int? limit, int? viewerId, int? mods, bool byScore, IReadOnlyList<int>? userIds,
+        TomYumDbContext db, string md5, int mode, int? limit, int? viewerId, int? mods, HashSet<string>? wantedAcronyms, bool byScore, IReadOnlyList<int>? userIds,
         RestrictedUsers restricted, IConfiguration configuration, CancellationToken cancellationToken)
     {
         var plays = db.Scores.AsNoTracking().Where(s => s.BeatmapMd5 == md5 && s.Mode == mode && s.Passed && !s.FromLazer
@@ -178,7 +198,7 @@ public static class AdminModeScoresEndpoints
             var ids = userIds.ToList();
             plays = plays.Where(s => ids.Contains(s.UserId));
         }
-        if (mods is { } wanted)
+        if (wantedAcronyms is null && mods is { } wanted)
         {
             var want = wanted & ~ModeMods;
             plays = plays.Where(s => (s.Mods & ~ModeMods) == want);
@@ -186,7 +206,10 @@ public static class AdminModeScoresEndpoints
         var ordered = byScore
             ? plays.OrderByDescending(s => s.ScoreValue).ThenByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp)).ThenBy(s => s.Id)
             : plays.OrderByDescending(s => (s.Pp > 0 ? s.Pp : s.BoardPp)).ThenByDescending(s => s.ScoreValue).ThenBy(s => s.Id);
-        var bests = (await ordered.ToListAsync(cancellationToken).ConfigureAwait(false)).DistinctBy(s => s.UserId).ToList();
+        var rows = await ordered.ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (wantedAcronyms is not null)
+            rows = rows.Where(s => EffectiveModAcronyms(s, stableOnly: true).SetEquals(wantedAcronyms)).ToList();
+        var bests = rows.DistinctBy(s => s.UserId).ToList();
 
         var hiddenFromBoard = restricted.Ids.Where(id => id != viewerId).ToHashSet();
         var board = bests.Where(s => !hiddenFromBoard.Contains(s.UserId)).ToList();
@@ -200,6 +223,60 @@ public static class AdminModeScoresEndpoints
 
     /// <summary>Relax (128) and Autopilot (8192): implied by the mode, so a mods filter leaves them out.</summary>
     private const int ModeMods = 128 | 8192;
+
+    /// <summary>Parses a comma-separated mod acronym filter (ignoring NM/RX/AP); null when absent.</summary>
+    internal static HashSet<string>? ParseModAcronyms(string? modAcronyms)
+    {
+        if (string.IsNullOrWhiteSpace(modAcronyms))
+            return null;
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in modAcronyms.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var upper = raw.ToUpperInvariant();
+            if (upper is "NM" or "RX" or "AP")
+                continue;
+            set.Add(upper);
+        }
+        return set;
+    }
+
+    /// <summary>A score's effective mod acronyms (excluding RX/AP, which the board implies).</summary>
+    internal static HashSet<string> EffectiveModAcronyms(Score score, bool stableOnly)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (score.FromLazer && !string.IsNullOrWhiteSpace(score.LazerScore))
+        {
+            try
+            {
+                if (JsonNode.Parse(score.LazerScore)?["mods"] is JsonArray mods)
+                {
+                    foreach (var mod in mods)
+                    {
+                        if (mod?["acronym"]?.GetValue<string>() is { Length: > 0 } acronym)
+                        {
+                            var upper = acronym.ToUpperInvariant();
+                            if (upper is not ("RX" or "AP"))
+                                set.Add(upper);
+                        }
+                    }
+                    return set;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Fall back to legacy mod bits below.
+            }
+        }
+
+        foreach (var acronym in OsuWebScores.ModAcronyms(score.Mods))
+        {
+            var upper = acronym.ToUpperInvariant();
+            if (upper is "RX" or "AP" || (stableOnly && upper == "CL"))
+                continue;
+            set.Add(upper);
+        }
+        return set;
+    }
 
     /// <summary>
     /// A map's bests in a mode, optionally only those with exactly <paramref name="mods"/> (besides RX/AP)
