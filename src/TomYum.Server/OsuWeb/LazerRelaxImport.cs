@@ -156,11 +156,21 @@ public sealed class LazerRelaxImport : BackgroundService
         return mods;
     }
 
+    /// <summary>Whether the play enabled a non-default unranked Relax setting (e.g. lazer master's <c>perfect_timing</c>).</summary>
+    public static bool HasUnrankedRelaxSettings(string? data) =>
+        LazerScoreJson.HasUnrankedRelaxSettings(data);
+
     private async Task<bool> TakeAsync(IServiceProvider services, LazerRelaxPlay play, CancellationToken cancellationToken)
     {
         var mods = LegacyMods(play.Data);
         if (!mods.HasFlag(Mods.Relax) && !(mods.HasFlag(Mods.Autopilot) && play.Ruleset == 0))
             return false;
+        if (HasUnrankedRelaxSettings(play.Data))
+        {
+            await services.GetRequiredService<OsuWebLazerRelax>()
+                .SetPpAsync(play.ScoreId, null, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
         var gameMode = mods.ToGameMode(play.Ruleset);
 
         var beatmaps = services.GetRequiredService<IBeatmapRepository>();

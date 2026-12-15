@@ -123,4 +123,46 @@ public static class LazerScoreJson
     /// <summary>The play's mods as JSON (the difficulty cache's key for them).</summary>
     public static string ModsKey(string lazerScore) =>
         JsonNode.Parse(lazerScore)?["mods"]?.ToJsonString(new JsonSerializerOptions { WriteIndented = false }) ?? "[]";
+
+    /// <summary>Whether <paramref name="json"/> (score <c>data</c>, <c>LazerScore</c>, or a mods array) enables an unranked Relax setting such as <c>perfect_timing</c>.</summary>
+    public static bool HasUnrankedRelaxSettings(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var list = document.RootElement.ValueKind switch
+            {
+                JsonValueKind.Array => document.RootElement,
+                JsonValueKind.Object when document.RootElement.TryGetProperty("mods", out var mods) && mods.ValueKind == JsonValueKind.Array => mods,
+                _ => default,
+            };
+            if (list.ValueKind != JsonValueKind.Array)
+                return false;
+            foreach (var mod in list.EnumerateArray())
+            {
+                if (mod.ValueKind != JsonValueKind.Object
+                    || !mod.TryGetProperty("acronym", out var acronym)
+                    || !string.Equals(acronym.GetString(), "RX", StringComparison.OrdinalIgnoreCase)
+                    || !mod.TryGetProperty("settings", out var settings)
+                    || settings.ValueKind != JsonValueKind.Object
+                    || !settings.TryGetProperty("perfect_timing", out var pt))
+                {
+                    continue;
+                }
+                if (pt.ValueKind == JsonValueKind.True
+                    || (pt.ValueKind == JsonValueKind.Number && pt.TryGetInt32(out var num) && num == 1)
+                    || (pt.ValueKind == JsonValueKind.String && (string.Equals(pt.GetString(), "true", StringComparison.OrdinalIgnoreCase) || pt.GetString() == "1")))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        return false;
+    }
 }

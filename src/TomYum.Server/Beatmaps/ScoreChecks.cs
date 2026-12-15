@@ -106,16 +106,22 @@ public static class ScoreChecks
     /// <param name="counts">300s, 100s, 50s, gekis, katus and misses.</param>
     /// <param name="maxCombo">The play's max combo.</param>
     /// <param name="beatmap">The map.</param>
-    public static string? MapProblem(int mode, (int N300, int N100, int N50, int Geki, int Katu, int Miss) counts, int maxCombo, Beatmap beatmap)
+    /// <param name="fileObjects">Raw <c>[HitObjects]</c> count from the <c>.osu</c> file, when 2B/Aspire sliders were dropped by the mirror's decoder.</param>
+    public static string? MapProblem(int mode, (int N300, int N100, int N50, int Geki, int Katu, int Miss) counts, int maxCombo, Beatmap beatmap, int? fileObjects = null)
     {
         ArgumentNullException.ThrowIfNull(beatmap);
         if (mode != beatmap.Mode)
             return null;
 
+        var dbObjects = beatmap.Details is { CountCircles: { } circles, CountSliders: { } sliders, CountSpinners: { } spinners }
+            && circles + sliders + spinners is > 0 and var sum
+            ? sum
+            : 0;
+        var objects = Math.Max(dbObjects, fileObjects ?? 0);
+
         // One judgement per object at most (a slider, spinner or hold note is one). Catch judges every
         // droplet too, so it isn't checked; mania's MAX and 200 judgements are the geki and katu counts.
-        if (mode != 2 && beatmap.Details is { CountCircles: { } circles, CountSliders: { } sliders, CountSpinners: { } spinners }
-            && circles + sliders + spinners is > 0 and var objects)
+        if (mode != 2 && objects > 0)
         {
             long judged = (long)counts.N300 + counts.N100 + counts.N50 + counts.Miss + (mode == 3 ? (long)counts.Geki + counts.Katu : 0);
             if (judged > objects)
@@ -123,8 +129,11 @@ public static class ScoreChecks
         }
 
         // The map's max combo (osu!'s, worked out by today's client) can be a little under what an old
-        // client counts on some sliders, so there's a margin. Mania's combo isn't checked.
-        if (mode != 3 && beatmap.MaxCombo > 0 && maxCombo > beatmap.MaxCombo + Math.Max(5, beatmap.MaxCombo / 50))
+        // client counts on some sliders, so there's a margin. When the .osu file has more [HitObjects]
+        // than the mirror's counts (2B / Aspire sliders lazer's decoder drops), MaxCombo is missing those
+        // objects too and isn't checked. Mania's combo isn't checked.
+        var droppedObjects = dbObjects > 0 && fileObjects > dbObjects;
+        if (mode != 3 && !droppedObjects && beatmap.MaxCombo > 0 && maxCombo > beatmap.MaxCombo + Math.Max(5, beatmap.MaxCombo / 50))
             return string.Create(CultureInfo.InvariantCulture, $"a combo of {maxCombo} on a map with {beatmap.MaxCombo}");
         return null;
     }

@@ -5,6 +5,15 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 
 ## Unreleased
 
+## 1.5.2 (2026-12-15)
+
+### Fixed
+- **Unranked `ModRelax` (`RX`) `perfect_timing` handling:** lazer and custom-ruleset `RX` plays with `perfect_timing: true` are now forced unranked (`ranked = 0`, `pp = null` / `0 pp`) across `LazerScoreJson`, `RoutingPerformanceCalculator`, `LazerRelaxImport`, `PpIfRanked`, `TomYum.Plara`, and `deploy/score-processor/TomYumRankedMods`.
+- **2B / Aspire beatmap object-count & combo check:** `ScoreChecks.MapProblem` and `ScoreSubmissionEndpoint` now re-check against raw `.osu` `[HitObjects]` counts (`OsuObjectCounts`) when mirror/lazer decoders drop negative or astronomical-length Aspire sliders, preventing false score rejections on stable.
+- **Total registered player count:** `OsuWebCommunity.GetServerNumbersAsync` now counts all registered accounts (`user_id <> 1`), matching website registration totals.
+- **`pp-updater` container-only host compatibility:** `deploy/pp-updater/updater.py` now skips the bare-host `dotnet build` precheck when the host has no installed .NET SDK and builds inside Docker instead.
+- **Docker build context size:** `.dockerignore` now excludes `deploy/*` (keeping `deploy/docker/`), `sidecars/`, and `plugins/` from the server image build context.
+
 ## 1.5.1 (2026-12-10)
 
 ### Added

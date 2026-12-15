@@ -60,8 +60,8 @@ public static class PpIfRanked
     public static PerformanceRequest? For(ScoreCard score)
     {
         ArgumentNullException.ThrowIfNull(score);
-        // A custom lazer ruleset's play (ruleset 10 and up) has no pp: it isn't osu!'s.
-        if (!score.Passed || score.Ruleset is < 0 or > 3)
+        // A custom lazer ruleset's play (ruleset 10 and up) has no pp: it isn't osu!'s; unranked Relax settings give none either.
+        if (!score.Passed || score.Ruleset is < 0 or > 3 || LazerScoreJson.HasUnrankedRelaxSettings(score.Data))
             return null;
         var mods = Mods.None;
         foreach (var acronym in score.Mods)
@@ -78,7 +78,7 @@ public static class PpIfRanked
     public static PerformanceRequest? For(Score score)
     {
         ArgumentNullException.ThrowIfNull(score);
-        if (!score.Passed)
+        if (!score.Passed || LazerScoreJson.HasUnrankedRelaxSettings(score.LazerScore))
             return null;
         return new PerformanceRequest(
             score.BeatmapId, score.Mode % Domain.Enums.GameMode.RelaxOffset, score.Mods, score.MaxCombo,

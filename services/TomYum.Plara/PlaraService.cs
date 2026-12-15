@@ -127,6 +127,8 @@ public sealed class PlaraService : IDisposable
 
             if (!request.Passed)
                 return new PpResponse(null, rated.Stars, PlaraProfiles.VERSION, "The play didn't pass.");
+            if (HasUnrankedRelaxSettings(request.Mods))
+                return new PpResponse(null, rated.Stars, PlaraProfiles.VERSION, "Relax with Perfect timing is unranked.");
 
             var statistics = Judgements(request.Statistics);
             var maximum = Judgements(request.MaximumStatistics);
@@ -176,10 +178,13 @@ public sealed class PlaraService : IDisposable
                 .Take(10);
             string[] acronyms = apiMods.Select(m => m.Acronym).ToArray();
 
+            bool unrankedRelax = HasUnrankedRelaxSettings(request.Mods);
             var results = accuracies
-                .Select(a => new PpCalcResult(a, PlaraPerformanceCalculator.Calculate(profile, rated.Stars, rated.Objects, a, misses, acronyms) is { } pp ? Math.Round(pp, 3) : null))
+                .Select(a => new PpCalcResult(a, !unrankedRelax && PlaraPerformanceCalculator.Calculate(profile, rated.Stars, rated.Objects, a, misses, acronyms) is { } pp ? Math.Round(pp, 3) : null))
                 .ToList();
-            string? reason = results.Any(r => r.Pp == null) ? (profile.GivesPp ? "A mod gives no pp." : "This ruleset gives no pp.") : null;
+            string? reason = unrankedRelax
+                ? "Relax with Perfect timing is unranked."
+                : (results.Any(r => r.Pp == null) ? (profile.GivesPp ? "A mod gives no pp." : "This ruleset gives no pp.") : null);
 
             return new PpCalcResponse(rated.Stars, rated.Objects, results, givingPp, PlaraProfiles.VERSION, reason);
         }
@@ -355,6 +360,29 @@ public sealed class PlaraService : IDisposable
         mods is { ValueKind: JsonValueKind.Array } array
             ? JsonConvert.DeserializeObject<List<APIMod>>(array.GetRawText()) ?? []
             : [];
+
+    /// <summary>Whether <paramref name="mods"/> enables an unranked Relax setting such as <c>perfect_timing</c>.</summary>
+    public static bool HasUnrankedRelaxSettings(JsonElement? mods)
+    {
+        if (mods is not { ValueKind: JsonValueKind.Array } list)
+            return false;
+        foreach (var mod in list.EnumerateArray())
+        {
+            if (mod.ValueKind == JsonValueKind.Object
+                && mod.TryGetProperty("acronym", out var acronym)
+                && string.Equals(acronym.GetString(), "RX", StringComparison.OrdinalIgnoreCase)
+                && mod.TryGetProperty("settings", out var settings)
+                && settings.ValueKind == JsonValueKind.Object
+                && settings.TryGetProperty("perfect_timing", out var pt)
+                && (pt.ValueKind == JsonValueKind.True
+                    || (pt.ValueKind == JsonValueKind.Number && pt.TryGetInt32(out var num) && num == 1)
+                    || (pt.ValueKind == JsonValueKind.String && (string.Equals(pt.GetString(), "true", StringComparison.OrdinalIgnoreCase) || pt.GetString() == "1"))))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static Dictionary<HitResult, int> Judgements(Dictionary<string, int>? statistics)
     {

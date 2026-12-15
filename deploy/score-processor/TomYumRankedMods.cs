@@ -31,6 +31,9 @@ namespace osu.Server.Queues.ScoreStatisticsProcessor.Helpers
         /// </summary>
         public static bool IsRanked(Mod mod)
         {
+            if (string.Equals(mod.Acronym, "RX", StringComparison.OrdinalIgnoreCase) && !mod.UsesDefaultConfiguration)
+                return false;
+
             if (mod.Ranked)
                 return true;
 

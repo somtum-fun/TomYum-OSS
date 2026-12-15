@@ -100,7 +100,7 @@ public sealed class ModeStatsTests : OsuWebDatabaseTest
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Replays:LazerPath"] = lazerReplays }).Build();
 
         async Task<JsonElement> Board(string? sort) => await Body(await AdminModeScoresEndpoints.LeaderboardAsync(
-            10, 4, 2, viewerId: 3, mods: null, sort, stableOnly: null, new TomYum.Persistence.Repositories.BeatmapRepository(NewTomYumContext()), NewTomYumContext(), new RestrictedUsers(), configuration, CancellationToken.None));
+            10, 4, 2, viewerId: 3, mods: null, sort, stableOnly: null, modAcronyms: null, new TomYum.Persistence.Repositories.BeatmapRepository(NewTomYumContext()), NewTomYumContext(), new RestrictedUsers(), configuration, CancellationToken.None));
         static string Players(JsonElement board) => string.Join(",", board.GetProperty("scores").EnumerateArray().Select(e => e.GetProperty("userId").GetInt32()));
 
         var byPp = await Board(null);
@@ -132,7 +132,7 @@ public sealed class ModeStatsTests : OsuWebDatabaseTest
         await db.SaveChangesAsync();
 
         async Task<JsonElement> Board(bool? stableOnly, int? viewerId) => await Body(await AdminModeScoresEndpoints.LeaderboardAsync(
-            10, 4, 50, viewerId, mods: null, null, stableOnly, new TomYum.Persistence.Repositories.BeatmapRepository(NewTomYumContext()), NewTomYumContext(),
+            10, 4, 50, viewerId, mods: null, null, stableOnly, modAcronyms: null, new TomYum.Persistence.Repositories.BeatmapRepository(NewTomYumContext()), NewTomYumContext(),
             new RestrictedUsers(), new ConfigurationBuilder().Build(), CancellationToken.None));
         static string Plays(JsonElement board) => string.Join(",", board.GetProperty("scores").EnumerateArray()
             .Select(e => $"{e.GetProperty("userId").GetInt32()}:{e.GetProperty("score").GetProperty("pp").GetDouble()}"));
@@ -144,6 +144,32 @@ public sealed class ModeStatsTests : OsuWebDatabaseTest
         Assert.Equal(2, mine.GetProperty("userScore").GetProperty("position").GetInt32());
         Assert.Equal(200, mine.GetProperty("userScore").GetProperty("score").GetProperty("pp").GetDouble());
         Assert.False((await Board(true, 3)).TryGetProperty("userScore", out var none) && none.ValueKind != JsonValueKind.Null);
+    }
+
+    [Fact]
+    public void ModAcronymsFilter_MatchesLazerDroidAndStableMods()
+    {
+        var drFilter = AdminModeScoresEndpoints.ParseModAcronyms("DR");
+        Assert.NotNull(drFilter);
+        Assert.Equal(["DR"], drFilter!);
+
+        var nmFilter = AdminModeScoresEndpoints.ParseModAcronyms("NM");
+        Assert.NotNull(nmFilter);
+        Assert.Empty(nmFilter!);
+
+        var lazerDroid = new Score
+        {
+            FromLazer = true,
+            Mods = 128,
+            LazerScore = """{"mods":[{"acronym":"RX"},{"acronym":"DR"},{"acronym":"HD"}]}""",
+        };
+        var drHdFilter = AdminModeScoresEndpoints.ParseModAcronyms("HD,DR")!;
+        Assert.True(AdminModeScoresEndpoints.EffectiveModAcronyms(lazerDroid, stableOnly: false).SetEquals(drHdFilter));
+        Assert.False(AdminModeScoresEndpoints.EffectiveModAcronyms(lazerDroid, stableOnly: false).SetEquals(drFilter!));
+
+        var stableHd = new Score { FromLazer = false, Mods = 128 | 8 }; // RX + HD
+        Assert.True(AdminModeScoresEndpoints.EffectiveModAcronyms(stableHd, stableOnly: true).SetEquals(["HD"]));
+        Assert.True(AdminModeScoresEndpoints.EffectiveModAcronyms(stableHd, stableOnly: false).SetEquals(["HD", "CL"]));
     }
 
     [MySqlFact]

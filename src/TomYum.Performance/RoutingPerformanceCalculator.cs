@@ -29,6 +29,8 @@ public sealed class RoutingPerformanceCalculator : IPerformanceCalculator, IAccu
     public async Task<double> CalculateAsync(PerformanceRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (LazerScoreJson.HasUnrankedRelaxSettings(request.LazerScore))
+            return 0;
         var gameMode = GameMode.FromLegacyMods(request.RulesetId, request.Mods);
         var backend = ResolveBackendName(gameMode);
 
@@ -67,6 +69,8 @@ public sealed class RoutingPerformanceCalculator : IPerformanceCalculator, IAccu
     public Task<double?> PartialAsync(PerformanceRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (LazerScoreJson.HasUnrankedRelaxSettings(request.LazerScore))
+            return Task.FromResult<double?>(null);
         return _registry.Resolve(ResolveBackendName(GameMode.FromLegacyMods(request.RulesetId, request.Mods))) is IPartialPerformance backend
             ? backend.PartialAsync(ForPp(request), cancellationToken)
             : Task.FromResult<double?>(null);

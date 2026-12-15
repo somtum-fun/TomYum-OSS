@@ -91,4 +91,32 @@ public class ScoreSubmissionTests
         Assert.Null(ScoreChecks.MapProblem(2, counts, 400, new Beatmap { Mode = 2, MaxCombo = 500, Details = new BeatmapDetails { CountCircles = 1, CountSliders = 1, CountSpinners = 1 } }));
         Assert.NotNull(ScoreChecks.MapProblem(2, counts, 900, new Beatmap { Mode = 2, MaxCombo = 500 }));
     }
+
+    [Fact]
+    public void Aspire_maps_whose_osu_file_has_more_objects_than_mirror_metadata_allow_stable_judgements()
+    {
+        // Beatmap 4679228 (Silentroom - Nhelv [KATASTROPHE]): mirror/lazer drops 52 negative/huge Aspire sliders
+        // (337 + 427 + 250 = 1014, MaxCombo = 1441), while the raw .osu has 337 + 479 + 250 = 1066 [HitObjects].
+        var nhelv = new Beatmap
+        {
+            Id = 4679228,
+            Mode = 0,
+            MaxCombo = 1441,
+            Details = new BeatmapDetails { CountCircles = 337, CountSliders = 427, CountSpinners = 250 },
+        };
+
+        Assert.Equal("1066 judgements on a map of 1014 objects", ScoreChecks.MapProblem(0, (625, 373, 6, 331, 237, 62), 168, nhelv));
+        Assert.Null(ScoreChecks.MapProblem(0, (625, 373, 6, 331, 237, 62), 168, nhelv, fileObjects: 1066));
+        Assert.Null(ScoreChecks.MapProblem(0, (1066, 0, 0, 0, 0, 0), 1545, nhelv, fileObjects: 1066));
+        Assert.Equal("1067 judgements on a map of 1066 objects", ScoreChecks.MapProblem(0, (1066, 0, 0, 0, 0, 1), 168, nhelv, fileObjects: 1066));
+
+        // When the .osu file has the same object count as metadata, MaxCombo stays enforced.
+        var normal = new Beatmap
+        {
+            Mode = 0,
+            MaxCombo = 500,
+            Details = new BeatmapDetails { CountCircles = 200, CountSliders = 90, CountSpinners = 10 },
+        };
+        Assert.Equal("a combo of 511 on a map with 500", ScoreChecks.MapProblem(0, (300, 0, 0, 0, 0, 0), 511, normal, fileObjects: 300));
+    }
 }

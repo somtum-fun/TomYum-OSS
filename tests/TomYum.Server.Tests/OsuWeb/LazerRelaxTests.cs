@@ -46,6 +46,36 @@ public sealed class LazerRelaxTests : OsuWebDatabaseTest
     public void SpeedChange_IsTheRateModsOwn(string data, double? speed) =>
         Assert.Equal(speed, LazerRelaxImport.SpeedChange(data));
 
+    [Theory]
+    [InlineData("""{"mods":[{"acronym":"RX","settings":{"perfect_timing":true}}]}""", true)]
+    [InlineData("""{"mods":[{"acronym":"HD"},{"acronym":"RX","settings":{"perfect_timing":true}}]}""", true)]
+    [InlineData("""{"mods":[{"acronym":"rx","settings":{"perfect_timing":"true"}}]}""", true)]
+    [InlineData("""[{"acronym":"RX","settings":{"perfect_timing":true}}]""", true)]
+    [InlineData("""{"mods":[{"acronym":"RX","settings":{"perfect_timing":false}}]}""", false)]
+    [InlineData("""{"mods":[{"acronym":"RX"}]}""", false)]
+    [InlineData("""{"mods":[{"acronym":"AP"}]}""", false)]
+    public void HasUnrankedRelaxSettings_FlagsPerfectTimingOnly(string data, bool expected)
+    {
+        Assert.Equal(expected, LazerRelaxImport.HasUnrankedRelaxSettings(data));
+        Assert.Equal(expected, LazerScoreJson.HasUnrankedRelaxSettings(data));
+    }
+
+    [Fact]
+    public async Task RoutingCalculator_And_PpIfRanked_GiveNothingForPerfectTimingRelax()
+    {
+        var fixedBackend = new FixedPp();
+        var registry = new FixedBackendRegistry(fixedBackend);
+        var router = new RoutingPerformanceCalculator(new PerformanceOptions(), registry, NullLogger<RoutingPerformanceCalculator>.Instance);
+
+        var unrankedScore = """{"mods":[{"acronym":"RX","settings":{"perfect_timing":true}}],"statistics":{"great":300},"maximum_statistics":{"great":300}}""";
+        var request = new PerformanceRequest(100, 0, (int)Mods.Relax, 400, 300, 0, 0, 0, 0, 0, Passed: true, Lazer: true, LazerScore: unrankedScore);
+        Assert.Equal(0.0, await router.CalculateAsync(request));
+        Assert.Null(await router.PartialAsync(request));
+
+        var score = new Score { BeatmapId = 100, Mode = GameMode.RelaxOffset, Mods = (int)Mods.Relax, Passed = true, FromLazer = true, LazerScore = unrankedScore };
+        Assert.Null(TomYum.Server.Admin.PpIfRanked.For(score));
+    }
+
     [Fact]
     public void Pp_FollowsTheRateModsOwnSpeed()
     {
@@ -83,6 +113,7 @@ public sealed class LazerRelaxTests : OsuWebDatabaseTest
         Assert.Equal(0, await import.TickAsync()); // starts at the newest score
 
         await InsertLazerAsync(player, """{"mods":[{"acronym":"HD"}],"statistics":{"great":300}}""", passed: true); // no RX: the website's
+        await InsertLazerAsync(player, """{"mods":[{"acronym":"RX","settings":{"perfect_timing":true}}],"statistics":{"great":300}}""", passed: true, ranked: true, pp: 999); // unranked RX setting: forced unranked + pp NULL & skipped
         await InsertLazerAsync(player, """{"mods":[{"acronym":"RX"}],"statistics":{"great":290,"ok":10}}""", passed: true);
         await InsertLazerAsync(player, """{"mods":[{"acronym":"RX"}],"statistics":{"great":50,"miss":3}}""", passed: false);
         await InsertLazerAsync(player, """{"mods":[{"acronym":"AP"}],"statistics":{"great":300}}""", passed: true);
@@ -100,6 +131,10 @@ public sealed class LazerRelaxTests : OsuWebDatabaseTest
         var row = await NewOsuWebContext().Scores.AsNoTracking().SingleAsync(s => s.Id == best.OsuWebScoreId);
         Assert.Equal((123f, false), (row.Pp, row.Ranked));
 
+        // And the perfect_timing RX play was forced to ranked = 0 and pp = NULL on osu-web, excluded from RX boards/totals.
+        var unrankedRow = await NewOsuWebContext().Scores.AsNoTracking().SingleAsync(s => s.Data.Contains("perfect_timing"));
+        Assert.Equal(((float?)null, false), (unrankedRow.Pp, unrankedRow.Ranked));
+
         // Autopilot: its own leaderboard and stats.
         var autopilot = await scores.GetPersonalBestAsync(player, "md5-100", GameMode.AutopilotOffset);
         Assert.Equal(((int)Mods.Autopilot, true), (autopilot!.Mods, autopilot.FromLazer));
@@ -111,10 +146,15 @@ public sealed class LazerRelaxTests : OsuWebDatabaseTest
         Assert.Null(await new UserStatsRepository(NewTomYumContext()).GetAsync(player, 0)); // vanilla untouched
     }
 
-    private Task InsertLazerAsync(int userId, string data, bool passed) => ExecuteAsync($$"""
+    private Task InsertLazerAsync(int userId, string data, bool passed, bool ranked = false, double? pp = null) => ExecuteAsync($$"""
         INSERT INTO scores (user_id, ruleset_id, beatmap_id, preserve, ranked, `rank`, passed, accuracy, max_combo, total_score, data, pp, ended_at)
-        VALUES ({{userId}}, 0, 100, 1, 0, '{{(passed ? "S" : "F")}}', {{(passed ? 1 : 0)}}, 0.98, 400, 900000, '{{data}}', NULL, UTC_TIMESTAMP())
+        VALUES ({{userId}}, 0, 100, 1, {{(ranked ? 1 : 0)}}, '{{(passed ? "S" : "F")}}', {{(passed ? 1 : 0)}}, 0.98, 400, 900000, '{{data}}', {{(pp is { } p ? p.ToString(System.Globalization.CultureInfo.InvariantCulture) : "NULL")}}, UTC_TIMESTAMP())
         """);
+
+    private sealed class FixedBackendRegistry(IPerformanceCalculator backend) : IPerformanceBackendRegistry
+    {
+        public IPerformanceCalculator Resolve(string name) => backend;
+    }
 
     private sealed class FixedPp : IPerformanceCalculator
     {

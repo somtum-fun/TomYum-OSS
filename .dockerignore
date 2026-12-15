@@ -10,3 +10,7 @@ config/tomyum.yaml
 tests/
 tools/
 docs/
+deploy/*
+!deploy/docker/
+sidecars/
+plugins/

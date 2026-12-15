@@ -302,7 +302,7 @@ public sealed partial class OsuWebCommunity
     {
         var since = DateTime.UtcNow.AddDays(-1);
         var sinceUnix = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds();
-        var players = await _db.Database.SqlQueryRaw<long>($"SELECT COUNT(*) AS Value FROM phpbb_users u WHERE {Visible} AND u.user_id <> 1")
+        var players = await _db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM phpbb_users WHERE user_id <> 1")
             .SingleAsync(cancellationToken).ConfigureAwait(false);
         var plays = await _db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM scores WHERE ended_at >= {0}", since)
             .SingleAsync(cancellationToken).ConfigureAwait(false);

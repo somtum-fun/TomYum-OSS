@@ -337,7 +337,26 @@ public static class ScoreSubmissionEndpoint
         }
 
         // More judgements or combo than the map has room for (when its object counts and max combo are known).
-        if (ScoreChecks.MapProblem(mode, (n300, n100, n50, ngeki, nkatu, nmiss), maxCombo, beatmap) is { } mapProblem)
+        // 2B / Aspire maps can have negative- or huge-length sliders that lazer's decoder drops from the
+        // mirror's counts while stable still judges every [HitObjects] line, so re-check against the raw .osu.
+        var mapProblem = ScoreChecks.MapProblem(mode, (n300, n100, n50, ngeki, nkatu, nmiss), maxCombo, beatmap);
+        if (mapProblem is not null && beatmap.Id > 0 && context.RequestServices.GetService<TomYum.Performance.OsuFileCache>() is { } osuFiles)
+        {
+            try
+            {
+                var osuBytes = await osuFiles.GetAsync(beatmap.Id, cancellationToken).ConfigureAwait(false);
+                if (string.Equals(OsuFileText.Md5(osuBytes), beatmap.Md5, StringComparison.OrdinalIgnoreCase)
+                    && TomYum.Performance.OsuObjectCounts.Read(osuBytes) is { } rawCounts)
+                {
+                    mapProblem = ScoreChecks.MapProblem(mode, (n300, n100, n50, ngeki, nkatu, nmiss), maxCombo, beatmap, rawCounts.Total);
+                }
+            }
+            catch (Exception ex) when (ex is TomYum.Performance.OsuFileMissingException or HttpRequestException or IOException or InvalidDataException)
+            {
+                logger.LogDebug(ex, "Couldn't read raw .osu for beatmap {BeatmapId} during map bounds check; keeping metadata check", beatmap.Id);
+            }
+        }
+        if (mapProblem is not null)
         {
             logger.LogWarning("Score submission rejected: {Problem} ('{Username}' on beatmap {BeatmapId})", mapProblem, usernameFromScore, beatmap.Id);
             return Rejected();
