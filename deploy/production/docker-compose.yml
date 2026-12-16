@@ -98,6 +98,7 @@ services:
 
   # --- TomYum ---------------------------------------------------------------------------------
   server:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-server:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
@@ -247,9 +248,9 @@ services:
 
   score-processor:
     # ppy's processor with the admin panel's ranked mods (deploy/score-processor).
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-score-processor:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../score-processor
-    image: tomyum-score-processor
     restart: unless-stopped
     command: ["queue", "watch"]
     environment:
@@ -268,6 +269,7 @@ services:
 
   # ppy's spectator server with TomYum's changes (somtum-fun/tomyum-spectator, a checkout next to TomYum).
   spectator:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-spectator:${TOMYUM_SPECTATOR_TAG:-latest}
     build:
       context: ${SPECTATOR_PATH:-../../../tomyum-spectator}
     restart: unless-stopped
@@ -292,11 +294,13 @@ services:
   # Pla-ra (docs/plara.md): stars and pp for custom lazer rulesets. The website asks it at http://plara:9100
   # (TOMYUM_PLARA_URL); without it, custom-ruleset plays get no pp (their score boards still work).
   plara:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-plara:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       args:
         PROJECT: services/TomYum.Plara/TomYum.Plara.csproj
+        ENTRY_DLL: TomYum.Plara.dll
     entrypoint: ["dotnet", "TomYum.Plara.dll"]
     restart: unless-stopped
     environment:

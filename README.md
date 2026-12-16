@@ -158,7 +158,15 @@ Running the whole stack on one machine to try it: [docs/local-testing.md](docs/l
 
 ### Deployment
 
-Docker, k8s, k3s, and Caddy scaffolding lives under `deploy/`.
+Docker, k8s, k3s, and Caddy scaffolding lives under `deploy/`. Prebuilt multi-arch (`linux/amd64`, `linux/arm64`) images are published on every release:
+- `ghcr.io/somtum-fun/tomyum-server`
+- `ghcr.io/somtum-fun/tomyum-plara`
+- `ghcr.io/somtum-fun/tomyum-gateway`
+- `ghcr.io/somtum-fun/tomyum-pp-sidecar`
+- `ghcr.io/somtum-fun/tomyum-score-processor`
+- `ghcr.io/somtum-fun/tomyum-spectator`
+
+Set `TOMYUM_IMAGE_PREFIX` in `.env` (for example `docker.io/<namespace>`) to pull from a Docker Hub mirror instead of GHCR, or pass `./setup.sh --build` to build all images locally from source.
 
 ## Documentation
 

@@ -32,6 +32,7 @@ services:
       retries: 5
 
   server:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-server:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
@@ -59,6 +60,7 @@ services:
   # pp sidecar (relax/autopilot pp via akatsuki-pp-rs). The server routes relax/autopilot here
   # and falls back to the in-process official calc if it is down (Performance:Backends fallback).
   pp-sidecar:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-pp-sidecar:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../../sidecars/pp-sidecar
     environment:
@@ -77,11 +79,13 @@ services:
   # Pla-ra sidecar: stars and pp for custom lazer rulesets' scores (docs/plara.md). osu-web asks it for every
   # custom ruleset play (TOMYUM_PLARA_URL). It runs the rulesets' own code, so it's apart from the server.
   plara:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-plara:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       args:
         PROJECT: services/TomYum.Plara/TomYum.Plara.csproj
+        ENTRY_DLL: TomYum.Plara.dll
     entrypoint: ["dotnet", "TomYum.Plara.dll"]
     restart: unless-stopped
     environment:

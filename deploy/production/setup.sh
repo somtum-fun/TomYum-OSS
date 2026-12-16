@@ -81,7 +81,7 @@ ask() { # ask VAR "question" [default]
 }
 
 DOMAIN=${DOMAIN:-} TUNNEL_TOKEN=${TUNNEL_TOKEN:-} CF_API_TOKEN=${CF_API_TOKEN:-} CF_ACCOUNT=${CF_ACCOUNT:-} CF_ZONE=${CF_ZONE:-}
-LOCAL=0 COMMAND=install
+LOCAL=0 BUILD_FROM_SOURCE=0 COMMAND=install
 while [[ $# -gt 0 ]]; do
 	case $1 in
 		--domain) DOMAIN=$2; shift 2 ;;
@@ -90,6 +90,7 @@ while [[ $# -gt 0 ]]; do
 		--cloudflare-account) CF_ACCOUNT=$2; shift 2 ;;
 		--cloudflare-zone) CF_ZONE=$2; shift 2 ;;
 		--local) LOCAL=1; shift ;;
+		--build) BUILD_FROM_SOURCE=1; shift ;;
 		admin) COMMAND=admin; ADMIN_NAME=${2:-}; shift $(( $# > 1 ? 2 : 1 )) ;;
 		check) COMMAND=check; shift ;;
 		-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -235,9 +236,12 @@ fi
 
 # ---------------------------------------------------------------- 5. images
 if ! done_step build; then
-	step "5. Building the images (the first time takes 10-20 minutes)"
+	step "5. Preparing the images (pulling prebuilt server images; building the website)"
 	compose --profile build build osu-web-build
-	compose build
+	if [[ $BUILD_FROM_SOURCE == 1 ]] || ! compose pull server score-processor spectator plara; then
+		echo "  building backend images from source..."
+		compose build
+	fi
 	# The notification server is ppy's with one fix, built from the website's checkout (not on a registry).
 	notification_image=$(env_get NOTIFICATION_SERVER_IMAGE); notification_image=${notification_image:-tomyum/osu-notification-server:b0271b7-jwt}
 	if ! "${DOCKER[@]}" image inspect "$notification_image" >/dev/null 2>&1; then

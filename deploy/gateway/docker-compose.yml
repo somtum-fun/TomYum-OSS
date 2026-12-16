@@ -8,11 +8,13 @@
 
 services:
   gateway:
+    image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-gateway:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       args:
         PROJECT: services/TomYum.Gateway/TomYum.Gateway.csproj
+        ENTRY_DLL: TomYum.Gateway.dll
     entrypoint: ["dotnet", "TomYum.Gateway.dll"]
     restart: unless-stopped
     env_file: gateway.env

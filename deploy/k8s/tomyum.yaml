@@ -92,7 +92,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: server
-          image: tomyum/server:dev # built from deploy/docker/Dockerfile, PROJECT=src/TomYum.Server
+          image: ghcr.io/somtum-fun/tomyum-server:latest # or pin a release tag, e.g. :1.5.2 (also mirrored to Docker Hub when configured)
           ports:
             - containerPort: 8080
           env:
