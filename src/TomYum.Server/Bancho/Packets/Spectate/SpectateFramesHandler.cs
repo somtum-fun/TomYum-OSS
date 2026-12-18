@@ -11,6 +11,9 @@ public sealed class SpectateFramesHandler : IClientPacketHandler
 {
     private const string LoggedLegacyFramesKey = "tomyum.legacy-frames-logged";
 
+    /// <summary>Maximum spectator frame bundle size accepted from a host client (64 KB).</summary>
+    internal const int MaxBundleBytes = 64 * 1024;
+
     /// <inheritdoc />
     public ClientPacketId PacketId => ClientPacketId.SpectateFrames;
 
@@ -18,6 +21,8 @@ public sealed class SpectateFramesHandler : IClientPacketHandler
     public async Task HandleAsync(ClientPacketContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.Payload.Length is 0 or > MaxBundleBytes)
+            return;
         var host = context.Player;
 
         var spectators = host.Spectators;

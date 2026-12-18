@@ -27,6 +27,12 @@ public sealed class ClientVerificationOptions
     public string? DownloadsUrl { get; set; }
 
     /// <summary>
+    /// Where an old (legacy) build is sent to download clients (<c>TOMYUM_CLIENTVERIFICATION__LEGACYDOWNLOADSURL</c>),
+    /// e.g. the plain-HTTP classic site <c>http://old.&lt;domain&gt;/download</c>. Default: <c>http://old.&lt;domain&gt;/download</c>.
+    /// </summary>
+    public string? LegacyDownloadsUrl { get; set; }
+
+    /// <summary>
     /// The verify page old (legacy) builds are sent to (<c>TOMYUM_CLIENTVERIFICATION__LEGACYVERIFYURL</c>), e.g. a
     /// plain-HTTP classic site that Windows XP can load: <c>http://old.&lt;domain&gt;/p/verify</c>. Default: the
     /// website's, <c>https://osu.&lt;domain&gt;/p/verify</c>, the same as today's clients.

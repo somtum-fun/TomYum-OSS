@@ -40,16 +40,22 @@ internal sealed class PluginContext : IPluginContext
     /// Host services only trusted plugins (the ones with <see cref="Data"/>) get: every host service, and the ones
     /// that act as a player or read their private details.
     /// </summary>
-    /// <summary>The host's own views and controls, which a plugin can't replace for the others.</summary>
+    /// <summary>The host's own views, which a plugin can read but never replace.</summary>
     internal static readonly IReadOnlySet<Type> HostViews = new HashSet<Type>
     {
         typeof(IHostPlayerView),
         typeof(IHostOnlineCounts),
         typeof(IHostMessenger),
         typeof(IHostSpectating),
-        typeof(IHostPlayerControl),
+        typeof(IHostBeatmaps),
+        typeof(IRulesetRegistry),
+        typeof(IHostPerformance),
     };
 
+    /// <summary>
+    /// Host services only trusted plugins (those with <see cref="Data"/>) may read, and no plugin may replace.
+    /// Includes player controls, private account/chat/replay access, and security/verification services.
+    /// </summary>
     internal static readonly IReadOnlySet<Type> TrustedOnly = new HashSet<Type>
     {
         typeof(IServiceProvider),
@@ -57,6 +63,8 @@ internal sealed class PluginContext : IPluginContext
         typeof(IHostAccounts),
         typeof(IHostChat),
         typeof(IHostReplays),
+        typeof(IHostPlayerControl),
+        typeof(IChallengeService),
     };
 
     public IPluginStateStore State => _state ?? throw new NotSupportedException("This host has no plugin state store.");
@@ -87,10 +95,14 @@ internal sealed class PluginContext : IPluginContext
     public void PublishHostService<TService>(TService service)
         where TService : class
     {
-        // The host's own (IServiceProvider and the host views) can't be replaced by a plugin.
+        // The host's own services can never be replaced by a plugin; untrusted plugins also cannot
+        // overwrite an already-registered plugin service.
         if (TrustedOnly.Contains(typeof(TService)) || HostViews.Contains(typeof(TService))
+            || _hostServices.IsHostOwned<TService>()
             || typeof(TService).Assembly != typeof(IPluginContext).Assembly)
-            throw new ArgumentException("A plugin can only publish a service as a type from TomYum.Plugins.Abstractions.", nameof(service));
+            throw new ArgumentException("A plugin can only publish a non-host service from TomYum.Plugins.Abstractions.", nameof(service));
+        if (Data is null && _hostServices.IsRegistered<TService>())
+            throw new InvalidOperationException($"Untrusted plugin cannot overwrite existing service '{typeof(TService).Name}'.");
         _hostServices.Register(service);
     }
 }

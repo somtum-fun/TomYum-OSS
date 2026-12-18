@@ -17,6 +17,15 @@ public interface IPluginLoader
     /// </summary>
     Task<IReadOnlyList<IPlugin>> LoadAllAsync(string pluginsDirectory, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Loads the plugin(s) from a single source (a top-level <c>.dll</c>, a compiled plugin
+    /// subfolder <c>&lt;dir&gt;/&lt;name&gt;.dll</c>, or a loose-source subfolder with <c>plugin.json</c>).
+    /// </summary>
+    Task<IReadOnlyList<IPlugin>> LoadFromSourceAsync(string sourcePath, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the file or directory path a loaded plugin came from, or <c>null</c> if unknown.</summary>
+    string? GetSourcePath(IPlugin plugin);
+
     /// <summary>Unloads a previously loaded plugin and its assembly load context.</summary>
     Task UnloadAsync(IPlugin plugin, CancellationToken cancellationToken = default);
 }

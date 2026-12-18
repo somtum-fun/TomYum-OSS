@@ -19,8 +19,10 @@ public sealed class MatchCompleteHandler : IClientPacketHandler
         bool allDone;
         lock (match.SyncRoot)
         {
+            if (!match.InProgress) return Task.CompletedTask;
             var idx = match.IndexOf(context.Player.UserId);
-            if (idx >= 0) match.Slots[idx].Status = SlotStatus.Complete;
+            if (idx < 0 || match.Slots[idx].Status != SlotStatus.Playing) return Task.CompletedTask;
+            match.Slots[idx].Status = SlotStatus.Complete;
             allDone = match.AllComplete();
         }
 

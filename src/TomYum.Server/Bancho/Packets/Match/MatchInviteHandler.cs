@@ -16,8 +16,20 @@ public sealed class MatchInviteHandler : IClientPacketHandler
         var match = context.Matches.GetByUserId(context.Player.UserId);
         if (match is null) return;
 
+        var now = DateTimeOffset.UtcNow;
+        if (context.Player.IsRestricted || context.Player.IsSilenced(now))
+            return;
+        if (!context.Player.ChatRate.TryTake(now))
+            return;
+
+        if (context.Payload.Length < sizeof(int))
+            return;
+
         var targetId = new BanchoPacketReader(context.Payload.Span).ReadInt32();
-        var target   = context.Registry.GetByUserId(targetId);
+        if (targetId == context.Player.UserId || targetId <= 0)
+            return;
+
+        var target = context.Registry.GetByUserId(targetId);
         if (target is null)
         {
             // On another of the cluster's nodes (docs/scaling.md): a stand-in that passes the invite on.
@@ -29,6 +41,17 @@ public sealed class MatchInviteHandler : IClientPacketHandler
                 Relay = bytes => registry.EnqueueToUser(targetId, bytes),
                 Build = elsewhere.Build,
             };
+        }
+
+        const BanchoPrivileges Staff = BanchoPrivileges.Moderator | BanchoPrivileges.Developer | BanchoPrivileges.Owner;
+        var isStaff = (context.Player.Presence.Privileges & Staff) != 0;
+        if (!isStaff)
+        {
+            if (target.BlocksNonFriendDms && !target.Friends.Contains(context.Player.UserId))
+                return;
+            if (context.Services.GetService<TomYum.Domain.Repositories.IFriendRepository>() is { } friends
+                && !await friends.MayMessageAsync(context.Player.UserId, targetId, cancellationToken).ConfigureAwait(false))
+                return;
         }
 
         Send(match, context.Player, target);

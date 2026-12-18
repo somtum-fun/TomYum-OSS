@@ -19,11 +19,14 @@ public sealed class MatchLoadCompleteHandler : IClientPacketHandler
         bool allLoaded;
         lock (match.SyncRoot)
         {
+            if (!match.InProgress) return Task.CompletedTask;
+            var idx = match.IndexOf(context.Player.UserId);
+            if (idx < 0 || match.Slots[idx].Status != SlotStatus.Playing) return Task.CompletedTask;
             match.LoadedPlayers.Add(context.Player.UserId);
             var playing = 0;
             foreach (var s in match.Slots)
                 if (s.Status == SlotStatus.Playing) playing++;
-            allLoaded = match.LoadedPlayers.Count >= playing;
+            allLoaded = playing > 0 && match.LoadedPlayers.Count >= playing;
             if (allLoaded) match.LoadedPlayers.Clear();
         }
 

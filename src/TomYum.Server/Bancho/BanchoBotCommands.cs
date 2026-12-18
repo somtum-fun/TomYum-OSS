@@ -377,13 +377,21 @@ public sealed partial class BanchoBotCommands
         return await MpCountdownCoreAsync(match, secs, autoStart: false).ConfigureAwait(false);
     }
 
+    internal const int MaxCountdownSeconds = 3600;
+
     private async Task<string?> MpCountdownCoreAsync(Match match, int seconds, bool autoStart)
     {
-        // Cancel any existing countdown first.
-        match.CountdownCts?.Cancel();
+        if (seconds > MaxCountdownSeconds)
+            return string.Create(CultureInfo.InvariantCulture, $"Countdown can't be longer than {MaxCountdownSeconds} seconds.");
 
         var cts = new CancellationTokenSource();
-        match.CountdownCts = cts;
+        CancellationTokenSource? previous;
+        lock (match.SyncRoot)
+        {
+            previous = match.CountdownCts;
+            match.CountdownCts = cts;
+        }
+        previous?.Cancel();
 
         var action = autoStart ? "starts" : "countdown ends";
         PostToMatch(match, string.Create(CultureInfo.InvariantCulture, $"Match {action} in {seconds} second{(seconds == 1 ? "" : "s")}!"));
@@ -397,8 +405,11 @@ public sealed partial class BanchoBotCommands
             catch (OperationCanceledException) { }
             finally
             {
-                if (match.CountdownCts == cts)
-                    match.CountdownCts = null;
+                lock (match.SyncRoot)
+                {
+                    if (match.CountdownCts == cts)
+                        match.CountdownCts = null;
+                }
                 cts.Dispose();
             }
         });

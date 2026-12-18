@@ -47,18 +47,21 @@ public static partial class AssetsEndpoints
     /// <summary>Whether <paramref name="file"/> is a safe medal icon filename (no path traversal).</summary>
     internal static bool IsSafeMedalFile(string file) => SafeMedalFileRegex().IsMatch(file);
 
+    /// <summary>Maximum upstream asset download size accepted (16 MB).</summary>
+    private const int MaxUpstreamAssetBytes = 16 * 1024 * 1024;
+
     /// <summary>Maps the asset routes onto the given hosts (typically <c>assets.&lt;domain&gt;</c>).</summary>
     public static void MapAssets(this IEndpointRouteBuilder app, params string[] hosts)
     {
         ArgumentNullException.ThrowIfNull(app);
         app.MapGet("/medals/client/{file}", (string file, IHttpClientFactory http, IConfiguration configuration, ILoggerFactory logs, CancellationToken cancellationToken) =>
-            HandleCachedAssetAsync("medals/client", file, http, configuration, logs, cancellationToken)).RequireHost(hosts);
+            HandleCachedAssetAsync("medals/client", file, http, configuration, logs, cancellationToken)).RequireHost(hosts).RequireRateLimiting(AddressLimits.Assets);
         app.MapGet("/" + BadgeFolder + "/{file}", (string file, IHttpClientFactory http, IConfiguration configuration, ILoggerFactory logs, CancellationToken cancellationToken) =>
-            HandleCachedAssetAsync(BadgeFolder, file, http, configuration, logs, cancellationToken)).RequireHost(hosts);
+            HandleCachedAssetAsync(BadgeFolder, file, http, configuration, logs, cancellationToken)).RequireHost(hosts).RequireRateLimiting(AddressLimits.Assets);
         // Tournament banners, in folders like osu!'s (tournament-banners/official/owc2025/profile/supporter_CA.jpg):
         // the ones staff put here (the admin panel's assets), else osu!'s, fetched once and kept.
         app.MapGet("/" + AssetStore.BannerFolder + "/{**path}", (string path, IHttpClientFactory http, IConfiguration configuration, ILoggerFactory logs, CancellationToken cancellationToken) =>
-            HandleNestedAssetAsync(AssetStore.BannerFolder + "/" + path, http, configuration, logs, cancellationToken)).RequireHost(hosts);
+            HandleNestedAssetAsync(AssetStore.BannerFolder + "/" + path, http, configuration, logs, cancellationToken)).RequireHost(hosts).RequireRateLimiting(AddressLimits.Assets);
         // lazer's main-menu banners (osu!'s assets.ppy.sh/menu-content.json), as staff set them here.
         app.MapGet("/" + MenuBanners.FileName, async (MenuBanners banners, CancellationToken cancellationToken) =>
             Results.Text(await banners.ContentAsync(cancellationToken).ConfigureAwait(false), "application/json")).RequireHost(hosts);
@@ -72,7 +75,7 @@ public static partial class AssetsEndpoints
     public static void MapStaticAssets(this IEndpointRouteBuilder app, params string[] hosts)
     {
         ArgumentNullException.ThrowIfNull(app);
-        app.MapGet("/images/achievements/{file}", HandleLegacyMedalAsync).RequireHost(hosts);
+        app.MapGet("/images/achievements/{file}", HandleLegacyMedalAsync).RequireHost(hosts).RequireRateLimiting(AddressLimits.Assets);
     }
 
     /// <summary>The old medal images' size: old clients draw them as they are, so today's (193×210) came out twice as big.</summary>
@@ -150,10 +153,12 @@ public static partial class AssetsEndpoints
         try
         {
             using var http = httpClientFactory.CreateClient(HttpClientName);
-            using var response = await http.GetAsync($"{UpstreamBaseUrl}/{relative}", cancellationToken).ConfigureAwait(false);
+            using var response = await http.GetAsync($"{UpstreamBaseUrl}/{relative}", HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return Results.NotFound();
-            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            var bytes = await StableClientEndpoints.ReadContentBoundedAsync(response.Content, MaxUpstreamAssetBytes, cancellationToken).ConfigureAwait(false);
+            if (bytes is not { Length: > 0 })
+                return Results.NotFound();
             Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
             var tempPath = $"{localPath}.{Guid.NewGuid():N}.tmp";
             await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken).ConfigureAwait(false);
@@ -196,14 +201,16 @@ public static partial class AssetsEndpoints
         try
         {
             using var http = httpClientFactory.CreateClient(HttpClientName);
-            using var response = await http.GetAsync($"{UpstreamBaseUrl}/{folder}/{file}", cancellationToken).ConfigureAwait(false);
+            using var response = await http.GetAsync($"{UpstreamBaseUrl}/{folder}/{file}", HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 // Unknown icon or badge (e.g. a not-yet-hosted custom medal) — 404, don't cache the miss.
                 return Results.NotFound();
             }
 
-            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            var bytes = await StableClientEndpoints.ReadContentBoundedAsync(response.Content, MaxUpstreamAssetBytes, cancellationToken).ConfigureAwait(false);
+            if (bytes is not { Length: > 0 })
+                return Results.NotFound();
 
             // Cache atomically: write to a temp file then move, so a partial download is never served.
             Directory.CreateDirectory(cacheDir);

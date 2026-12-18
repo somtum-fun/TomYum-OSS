@@ -48,11 +48,13 @@ public sealed class OnlinePlayer
     /// <summary>When the session logged in (osu!'s stray LOGOUT right after a login is ignored, see <c>LogoutHandler</c>).</summary>
     public DateTimeOffset LoggedInUtc { get; set; } = DateTimeOffset.UtcNow;
 
-    /// <summary>
-    /// The machine the session logged in from (its uninstall id, else disk signature; empty when the build
+    /// <summary>The machine the session logged in from (its uninstall id, else disk signature; empty when the build
     /// sent neither): a login from the same machine replaces the session instead of being refused.
     /// </summary>
     public string Device { get; set; } = string.Empty;
+
+    /// <summary>The client IP address the session logged in from, if known.</summary>
+    public string? ClientAddress { get; set; }
 
     /// <summary>The server told the client to reconnect (RESTART): its next login replaces this session.</summary>
     public bool ReconnectRequested { get; set; }

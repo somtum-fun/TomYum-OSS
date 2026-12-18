@@ -780,6 +780,7 @@ public static class ScoreSubmissionEndpoint
             return Results.Text(earlyResponse, "text/plain");
         }
 
+        var domain = BanchoHosts.ResolveDomain(configuration);
         if (legacy)
         {
             // The older reply: the map line and the overall chart only (the player's beatmap rank in it),
@@ -790,7 +791,7 @@ public static class ScoreSubmissionEndpoint
             var approvedDate = beatmap.LastUpdate.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             var legacyResponse = string.Create(CultureInfo.InvariantCulture,
                 $"beatmapId:{beatmap.Id}|beatmapSetId:{beatmap.SetId}|beatmapPlaycount:1|beatmapPasscount:1|approvedDate:{approvedDate}\n" +
-                $"chartId:overall|chartName:Overall Ranking|chartUrl:https://osu.ppy.sh/u/{user.Id}|chartEndDate:|achievements:{string.Join(' ', newMedals.Select(m => m.File))}|achievements-new:|" +
+                $"chartId:overall|chartName:Overall Ranking|chartUrl:http://old.{domain}/u/{user.Id}|chartEndDate:|achievements:{string.Join(' ', newMedals.Select(m => m.File))}|achievements-new:|" +
                 $"rankBefore:{prevGlobalRank}|rankAfter:{globalRank}|rankedScoreBefore:{prevRankedScore}|rankedScoreAfter:{stats.RankedScore}|totalScoreBefore:{prevTotalScore}|totalScoreAfter:{stats.TotalScore}|" +
                 $"playCountBefore:{prevPlayCount}|playCountAfter:{stats.PlayCount}|ppBefore:{prevPp:F0}|ppAfter:{stats.Pp:F0}|accuracyBefore:{prevAccuracy:0.####}|accuracyAfter:{stats.Accuracy:0.####}|" +
                 $"onlineScoreId:{score.Id}|toNextRankUser:|toNextRank:0|beatmapRankingBefore:{prevBeatmapRank ?? 0}|beatmapRankingAfter:{scoreRank}");
@@ -800,8 +801,8 @@ public static class ScoreSubmissionEndpoint
 
         var response = string.Create(CultureInfo.InvariantCulture,
             $"beatmapId:{beatmap.Id}|beatmapSetId:{beatmap.SetId}|beatmapPlaycount:1|beatmapPasscount:1|approvedDate:\n\n" +
-            $"chartId:beatmap|chartUrl:https://osu.ppy.sh/b/{beatmap.Id}|chartName:Beatmap Ranking|rankBefore:{prevBeatmapRank}|rankAfter:{scoreRank}|maxComboBefore:{prevBestCombo}|maxComboAfter:{maxCombo}|accuracyBefore:{prevBestAccPct:F2}|accuracyAfter:{accuracyPct:F2}|rankedScoreBefore:{prevBestScore}|rankedScoreAfter:{scoreValue}|totalScoreBefore:{prevBestScore}|totalScoreAfter:{scoreValue}|ppBefore:{prevBestPp:F2}|ppAfter:{ppValue:F2}|onlineScoreId:{score.Id}\n\n" +
-            $"chartId:overall|chartUrl:https://osu.ppy.sh/u/{user.Id}|chartName:Overall Ranking|rankBefore:{prevGlobalRank}|rankAfter:{globalRank}|accuracyBefore:{prevAccuracy * 100.0:F2}|accuracyAfter:{stats.Accuracy * 100.0:F2}|rankedScoreBefore:{prevRankedScore}|rankedScoreAfter:{stats.RankedScore}|totalScoreBefore:{prevTotalScore}|totalScoreAfter:{stats.TotalScore}|ppBefore:{prevPp:F0}|ppAfter:{stats.Pp:F0}|toNextRank:|toNextRankUser:|achievements-new:{achievementsNew}\n");
+            $"chartId:beatmap|chartUrl:https://osu.{domain}/b/{beatmap.Id}|chartName:Beatmap Ranking|rankBefore:{prevBeatmapRank}|rankAfter:{scoreRank}|maxComboBefore:{prevBestCombo}|maxComboAfter:{maxCombo}|accuracyBefore:{prevBestAccPct:F2}|accuracyAfter:{accuracyPct:F2}|rankedScoreBefore:{prevBestScore}|rankedScoreAfter:{scoreValue}|totalScoreBefore:{prevBestScore}|totalScoreAfter:{scoreValue}|ppBefore:{prevBestPp:F2}|ppAfter:{ppValue:F2}|onlineScoreId:{score.Id}\n\n" +
+            $"chartId:overall|chartUrl:https://osu.{domain}/u/{user.Id}|chartName:Overall Ranking|rankBefore:{prevGlobalRank}|rankAfter:{globalRank}|accuracyBefore:{prevAccuracy * 100.0:F2}|accuracyAfter:{stats.Accuracy * 100.0:F2}|rankedScoreBefore:{prevRankedScore}|rankedScoreAfter:{stats.RankedScore}|totalScoreBefore:{prevTotalScore}|totalScoreAfter:{stats.TotalScore}|ppBefore:{prevPp:F0}|ppAfter:{stats.Pp:F0}|toNextRank:|toNextRankUser:|achievements-new:{achievementsNew}\n");
 
         return Results.Text(response, "text/plain");
     }

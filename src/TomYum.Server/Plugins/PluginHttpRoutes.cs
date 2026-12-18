@@ -19,6 +19,13 @@ public sealed class PluginRouteTable
     /// <summary>Paths that belong to the core (the admin API, the gateway link): no plugin route serves them.</summary>
     public static readonly IReadOnlyList<string> ReservedPrefixes = ["/_admin", "/_gateway"];
 
+    /// <summary>Core protocol/auth paths that untrusted plugins may never hijack.</summary>
+    private static readonly IReadOnlyList<string> UntrustedProtectedPrefixes =
+        ["/_admin", "/_gateway", "/web", "/users", "/osu", "/d", "/ss", "/u", "/a", "/beatmap-submission", "/difficulty-rating", "/rating", "/release", "/health"];
+
+    private static readonly Regex ValidParamName = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
+    private static readonly TimeSpan RouteMatchTimeout = TimeSpan.FromMilliseconds(100);
+
     private readonly List<PluginRoute> _routes = [];
     private readonly object _lock = new();
 
@@ -87,8 +94,30 @@ public sealed class PluginRouteTable
     /// <summary>Whether <paramref name="path"/> (a request path or a route template) is under one of the <see cref="ReservedPrefixes"/>.</summary>
     internal static bool IsReserved(string path)
     {
-        var value = new PathString(path.StartsWith('/') ? path : "/" + path);
+        var normalized = NormalizePath(path);
+        var value = new PathString(normalized);
         return ReservedPrefixes.Any(prefix => value.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool IsUntrustedBlocked(string pattern, string? subdomain)
+    {
+        var normalized = NormalizePath(pattern);
+        if (normalized == "/")
+            return subdomain is null;
+        var firstSegment = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+        // Parameterized first segment (e.g. /{a}/{b}) on wildcard host could hijack core prefixes.
+        if (firstSegment.Length >= 2 && firstSegment[0] == '{' && firstSegment[^1] == '}' && subdomain is null)
+            return true;
+        var value = new PathString(normalized);
+        return UntrustedProtectedPrefixes.Any(prefix => value.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizePath(string path)
+    {
+        var raw = path.StartsWith('/') ? path : "/" + path;
+        while (raw.Contains("//", StringComparison.Ordinal))
+            raw = raw.Replace("//", "/", StringComparison.Ordinal);
+        return raw;
     }
 
     /// <summary>Compiles a route template like <c>/api/v1/clans/{id}</c> into a regex + captured names.</summary>
@@ -98,7 +127,7 @@ public sealed class PluginRouteTable
 
         var names = new List<string>();
         var builder = new StringBuilder("^");
-        var segments = template.Split('/');
+        var segments = NormalizePath(template).Split('/');
         for (var i = 0; i < segments.Length; i++)
         {
             if (i > 0)
@@ -108,6 +137,8 @@ public sealed class PluginRouteTable
             if (segment.Length >= 2 && segment[0] == '{' && segment[^1] == '}')
             {
                 var name = segment[1..^1];
+                if (!ValidParamName.IsMatch(name))
+                    throw new ArgumentException($"Invalid route parameter name '{name}' in template '{template}'.", nameof(template));
                 names.Add(name);
                 builder.Append("(?<").Append(name).Append(">[^/]+)");
             }
@@ -118,7 +149,7 @@ public sealed class PluginRouteTable
         }
 
         builder.Append('$');
-        return (new Regex(builder.ToString(), RegexOptions.CultureInvariant), names);
+        return (new Regex(builder.ToString(), RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, RouteMatchTimeout), names);
     }
 
     private sealed class Registration : IDisposable
@@ -163,12 +194,14 @@ internal sealed class ScopedHttpRouteRegistry : IHttpRouteRegistry
     private readonly PluginRouteTable _table;
     private readonly string _pluginId;
     private readonly ILogger? _logger;
+    private readonly bool _isTrusted;
 
-    public ScopedHttpRouteRegistry(PluginRouteTable table, string pluginId, ILogger? logger = null)
+    public ScopedHttpRouteRegistry(PluginRouteTable table, string pluginId, ILogger? logger = null, bool isTrusted = false)
     {
         _table = table;
         _pluginId = pluginId;
         _logger = logger;
+        _isTrusted = isTrusted;
     }
 
     public IDisposable Map(
@@ -186,6 +219,11 @@ internal sealed class ScopedHttpRouteRegistry : IHttpRouteRegistry
         if (PluginRouteTable.IsReserved(pattern))
         {
             _logger?.LogWarning("Plugin {PluginId} tried to map {Method} {Pattern}, a path that belongs to the server; it isn't mapped.", _pluginId, method, pattern);
+            return new NotMapped();
+        }
+        if (!_isTrusted && PluginRouteTable.IsUntrustedBlocked(pattern, subdomain))
+        {
+            _logger?.LogWarning("Untrusted plugin {PluginId} tried to map protected core path {Method} {Pattern}; it isn't mapped.", _pluginId, method, pattern);
             return new NotMapped();
         }
 

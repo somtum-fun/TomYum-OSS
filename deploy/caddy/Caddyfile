@@ -23,12 +23,22 @@ c.example.com, ce.example.com, c4.example.com, cho.example.com, api.example.com,
     max_size 20MB
   }
 
+  handle /_admin* {
+    respond 404
+  }
+  handle /metrics {
+    respond 404
+  }
+
   # Proxy to TomYum.Server
-  reverse_proxy localhost:8080 {
-    header_up Host {host}
-    header_up X-Real-IP {remote_host}
-    header_up X-Forwarded-For {remote_host}
-    header_up X-Forwarded-Proto {scheme}
+  handle {
+    reverse_proxy localhost:8080 {
+      header_up Host {host}
+      header_up X-Real-IP {remote_host}
+      header_up X-Forwarded-For {remote_host}
+      header_up X-Forwarded-Proto {scheme}
+      header_up -X-TomYum-Forwarded
+    }
   }
 
   # Optional: enable compression for text responses
@@ -43,6 +53,16 @@ osu.example.com {
 
   request_body {
     max_size 20MB
+  }
+
+  handle /_lio/* {
+    respond 404
+  }
+  handle /_admin* {
+    respond 404
+  }
+  handle /metrics {
+    respond 404
   }
 
   # osu!stable: /web/*.php (scores, leaderboards, replays, osu!direct search) and /d/ downloads.
@@ -61,11 +81,13 @@ osu.example.com {
   handle @tomyum {
     reverse_proxy {$TOMYUM_UPSTREAM:localhost:8080} {
       header_up X-Real-IP {remote_host}
+      header_up -X-TomYum-Forwarded
     }
   }
   handle @stable_register {
     reverse_proxy {$TOMYUM_UPSTREAM:localhost:8080} {
       header_up X-Real-IP {remote_host}
+      header_up -X-TomYum-Forwarded
     }
   }
   # Everything else: the osu-web website (and its /api/v2 + /oauth for lazer, later).

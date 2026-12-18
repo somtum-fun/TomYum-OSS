@@ -29,6 +29,9 @@ public sealed class BanchoPacketDispatcher
     /// </summary>
     internal const int MaxPayloadBytes = 2 * 1024 * 1024;
 
+    /// <summary>Maximum malformed packet errors tolerated in a single poll before dropping the remainder.</summary>
+    internal const int MaxInvalidPacketsPerRequest = 5;
+
     private readonly FrozenDictionary<ClientPacketId, IClientPacketHandler> _handlers;
     private readonly ILogger<BanchoPacketDispatcher> _logger;
     private readonly bool _enforceBudgets;
@@ -77,6 +80,7 @@ public sealed class BanchoPacketDispatcher
 
         var offset = 0;
         var count = 0;
+        var invalidCount = 0;
         while (body.Length - offset >= PacketHeader.Size)
         {
             if (++count > MaxPacketsPerRequest)
@@ -127,6 +131,15 @@ public sealed class BanchoPacketDispatcher
                 try
                 {
                     await handler.HandleAsync(context).ConfigureAwait(false);
+                }
+                catch (InvalidDataException ex)
+                {
+                    _logger.LogWarning(ex, "Malformed payload for {PacketId} (user {UserId}).", id, player.UserId);
+                    if (++invalidCount >= MaxInvalidPacketsPerRequest)
+                    {
+                        _logger.LogWarning("User {UserId} sent {Count} malformed packets in one request; dropping remainder.", player.UserId, invalidCount);
+                        break;
+                    }
                 }
 #pragma warning disable CA1031 // one bad packet (or a handler's bug) must not end the rest of the request
                 catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException))

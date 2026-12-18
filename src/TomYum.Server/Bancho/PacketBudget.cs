@@ -20,11 +20,17 @@ public sealed class PacketBudget
         // To every online player (stats/presence).
         [ClientPacketId.ChangeAction] = ("action", 60),
         // To the room and the whole lobby (UPDATE_MATCH).
+        [ClientPacketId.CreateMatch] = ("room", 120),
         [ClientPacketId.MatchChangeSlot] = ("room", 120),
         [ClientPacketId.MatchReady] = ("room", 120),
         [ClientPacketId.MatchNotReady] = ("room", 120),
         [ClientPacketId.MatchLock] = ("room", 120),
         [ClientPacketId.MatchChangeSettings] = ("room", 120),
+        [ClientPacketId.MatchStart] = ("room", 120),
+        [ClientPacketId.MatchComplete] = ("room", 120),
+        [ClientPacketId.MatchFailed] = ("room", 120),
+        [ClientPacketId.MatchLoadComplete] = ("room", 120),
+        [ClientPacketId.MatchSkipRequest] = ("room", 120),
         [ClientPacketId.MatchChangeMods] = ("room", 120),
         [ClientPacketId.MatchNoBeatmap] = ("room", 120),
         [ClientPacketId.MatchHasBeatmap] = ("room", 120),
@@ -33,11 +39,15 @@ public sealed class PacketBudget
         [ClientPacketId.MatchTransferHost] = ("room", 120),
         [ClientPacketId.JoinMatch] = ("room", 120),
         [ClientPacketId.PartMatch] = ("room", 120),
+        [ClientPacketId.MatchScoreUpdate] = ("match-score", 120),
+        [ClientPacketId.MatchInvite] = ("match-invite", 15),
         // Every room sent back; the lobby list.
         [ClientPacketId.JoinLobby] = ("lobby", 30),
         [ClientPacketId.PartLobby] = ("lobby", 30),
-        // Everyone online sent back.
+        // Everyone online / batches of users sent back.
         [ClientPacketId.UserPresenceRequestAll] = ("presence-all", 20),
+        [ClientPacketId.UserStatsRequest] = ("stats-req", 60),
+        [ClientPacketId.UserPresenceRequest] = ("presence-req", 60),
         // Database lookups of up to thousands of maps each.
         [ClientPacketId.BeatmapInfoRequest] = ("beatmap-info", 40),
         // Channel member lists change for everyone in them (logins and IRC join many at once).
@@ -49,7 +59,9 @@ public sealed class PacketBudget
         // The spectated player and their other spectators are told.
         [ClientPacketId.StartSpectating] = ("spectating", 100),
         [ClientPacketId.StopSpectating] = ("spectating", 100),
+        [ClientPacketId.CantSpectate] = ("spectating", 100),
         [ClientPacketId.SpectateFrames] = ("spectate-frames", 400),
+        [ClientPacketId.ErrorReport] = ("error-report", 10),
     }.ToFrozenDictionary();
 
     private readonly Dictionary<string, RateLimit> _buckets = new(StringComparer.Ordinal);

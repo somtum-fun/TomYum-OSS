@@ -202,7 +202,7 @@ public sealed class BanchoLoginHandler
         if (proof is null || !proof.Signs(options.Secret!, TomYum.Server.Anticheat.OldClientProof.LoginMessage(request.Username, request.PasswordMd5, proof.Flags)))
         {
             _logger.LogInformation("Old client check: {Username} (id {UserId}) on {Version} sent no patched build's proof{Refused}.", user.Username, user.Id, request.OsuVersion, options.Require ? "; refused" : string.Empty);
-            return OldClientProofNotice(Domain, DownloadsUrl);
+            return OldClientProofNotice(Domain, LegacyDownloadsUrl);
         }
         if (proof.Flags == TomYum.Server.Anticheat.OldClientFindings.None)
             return null;
@@ -383,7 +383,7 @@ public sealed class BanchoLoginHandler
                 {
                     _logger.LogInformation("Login refused: {Username} (id {UserId}) is on a build that sends no device ({Version}).", user.Username, user.Id, request.OsuVersion);
                     await RecordLoginAsync(user.Id, "old_client", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
-                    return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, OldClientNotice(Domain, DownloadsUrl, hasDevice: false)), null);
+                    return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, OldClientNotice(Domain, DownloadsUrlFor(build), hasDevice: false)), null);
                 }
                 verified = true;
             }
@@ -408,7 +408,7 @@ public sealed class BanchoLoginHandler
             {
                 _logger.LogInformation("Login refused: {Username} (id {UserId}) is on a device they haven't verified, with a build that can't verify it ({Version}).", user.Username, user.Id, request.OsuVersion);
                 await RecordLoginAsync(user.Id, "old_client", clientAddress, countryIso, request.OsuVersion, cancellationToken).ConfigureAwait(false);
-                return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, OldClientNotice(Domain, DownloadsUrl, hasDevice: true, LegacyVerifyUrlFor(build))), null);
+                return new LoginOutcome(LoginResponseBuilder.BuildFailure(LoginFailureReason.AuthenticationFailed, OldClientNotice(Domain, DownloadsUrlFor(build), hasDevice: true, LegacyVerifyUrlFor(build))), null);
             }
 
             if (!verified)
@@ -518,6 +518,7 @@ public sealed class BanchoLoginHandler
         }
         player.Build = build;
         player.Device = device;
+        player.ClientAddress = clientAddress;
         player.IsRestricted = user.IsRestricted;
         player.SilenceEndUtc = user.SilenceEndUtc;
         IReadOnlyList<int> friendIds = _friends is null ? [] : await _friends.GetFriendIdsAsync(user.Id, cancellationToken).ConfigureAwait(false);
@@ -668,6 +669,13 @@ public sealed class BanchoLoginHandler
     /// <summary>Where clients that can verify devices are (<see cref="ClientVerificationOptions.DownloadsUrl"/>, else the website's download page).</summary>
     private string DownloadsUrl =>
         string.IsNullOrWhiteSpace(_verificationOptions.DownloadsUrl) ? $"https://osu.{Domain}/home/download" : _verificationOptions.DownloadsUrl.Trim();
+
+    /// <summary>Where legacy builds are sent to download clients (plain HTTP classic site by default).</summary>
+    private string LegacyDownloadsUrl =>
+        string.IsNullOrWhiteSpace(_verificationOptions.LegacyDownloadsUrl) ? $"http://old.{Domain}/download" : _verificationOptions.LegacyDownloadsUrl.Trim();
+
+    /// <summary>The downloads page appropriate for <paramref name="build"/> (plain-HTTP classic site for legacy builds).</summary>
+    private string DownloadsUrlFor(ClientBuild build) => build.IsLegacy ? LegacyDownloadsUrl : DownloadsUrl;
 
     private async Task RecordLoginAsync(int userId, string result, string? address, string country, string version, CancellationToken cancellationToken)
     {

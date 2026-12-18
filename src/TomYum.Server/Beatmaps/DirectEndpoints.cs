@@ -38,7 +38,8 @@ public static partial class DirectEndpoints
         // Download redirect — no host restriction so clients that hit the osu. subdomain
         // for /d/ still get the redirect. If the deployment needs host filtering, add hosts.
         // "/d/123n" is the set without its video (builds from b699 on).
-        app.MapGet("/d/{setId}", HandleDownloadForClientAsync);
+        app.MapGet("/d/{setId}", HandleDownloadForClientAsync)
+            .RequireRateLimiting(AddressLimits.Downloads);
 
         // One difficulty's .osu file, like osu.ppy.sh/osu/{id}: ppy's score processor reads maps
         // from here (BEATMAP_DOWNLOAD_PATH), so custom maps (whose files are only in TomYum's
@@ -73,14 +74,20 @@ public static partial class DirectEndpoints
         path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
 
     /// <summary>
-    /// Whether a request came from the server's own network: to a one-word host (a compose service
-    /// name, <c>localhost</c>) or a loopback or private address, and not through Cloudflare. The
-    /// public sites always arrive with their own names.
+    /// Whether a request came directly from the server's own network: a loopback or private peer
+    /// (not proxied through Caddy/Cloudflare), targeting a one-word compose host or private IP.
     /// </summary>
     internal static bool IsInternalCaller(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Headers.ContainsKey("CF-Connecting-IP"))
+        if (request.Headers.ContainsKey("CF-Connecting-IP")
+            || request.Headers.ContainsKey("X-Forwarded-For")
+            || request.Headers.ContainsKey("X-Real-IP")
+            || request.Headers.ContainsKey("Forwarded"))
+        {
+            return false;
+        }
+        if (request.HttpContext.Connection.RemoteIpAddress is { } remote && !LoginIps.IsPrivate(remote))
             return false;
         var host = request.Host.Host;
         if (host.Length == 0)
@@ -401,9 +408,18 @@ public static partial class DirectEndpoints
         var (id, noVideo) = parsed;
 
         var result = HandleDownload(id, context.Request, opts, store, noVideo, mirrors.DownloadMirror);
-        if (result is not RedirectHttpResult redirect
-            || !(CameOverPlainHttp(context.Request)
-                 || (context.Request.Query["u"].ToString() is { Length: > 0 } username && players.GetByUsername(username) is { Build.IsLegacy: true })))
+        var callerIp = LoginIps.ClientAddress(context);
+        var legacyByUser = false;
+        if (!CameOverPlainHttp(context.Request) && context.Request.Query["u"].ToString() is { Length: > 0 } username)
+        {
+            var found = players.GetByUsername(username);
+            // Only proxy HTTPS-to-legacy via ?u= when the caller matches the online legacy player's IP
+            // (so unauthenticated third parties can't use ?u=<online_legacy_user> as a free bandwidth proxy).
+            legacyByUser = found is { Build.IsLegacy: true }
+                && (string.IsNullOrEmpty(found.ClientAddress)
+                    || string.Equals(found.ClientAddress, callerIp, StringComparison.Ordinal));
+        }
+        if (result is not RedirectHttpResult redirect || !(CameOverPlainHttp(context.Request) || legacyByUser))
         {
             return result;
         }

@@ -15,8 +15,10 @@ public sealed class MatchNoBeatmapHandler : IClientPacketHandler
 
         lock (match.SyncRoot)
         {
+            if (match.InProgress) return Task.CompletedTask;
             var idx = match.IndexOf(context.Player.UserId);
-            if (idx >= 0) match.Slots[idx].Status = SlotStatus.NoMap;
+            if (idx < 0 || match.Slots[idx].Status is not (SlotStatus.NotReady or SlotStatus.Ready)) return Task.CompletedTask;
+            match.Slots[idx].Status = SlotStatus.NoMap;
         }
 
         MatchBroadcast.UpdateMatch(match, context.Registry);

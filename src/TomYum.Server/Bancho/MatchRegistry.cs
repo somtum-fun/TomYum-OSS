@@ -33,6 +33,14 @@ public sealed class MatchRegistry
         byte mode, MatchWinCondition winCondition, MatchTeamType teamType,
         bool freeMods, uint mods, int seed)
     {
+        name = ChatLimits.Cut(name ?? string.Empty, 50);
+        password = ChatLimits.Cut(password ?? string.Empty, 64);
+        mapName = ChatLimits.Cut(mapName ?? string.Empty, 256);
+        mapMd5 = ChatLimits.Cut(mapMd5 ?? string.Empty, 32);
+        if (mode > 3) mode = 0;
+        if (!Enum.IsDefined(winCondition)) winCondition = MatchWinCondition.Score;
+        if (!Enum.IsDefined(teamType)) teamType = MatchTeamType.HeadToHead;
+
         for (var tries = 0; tries < ushort.MaxValue; tries++)
         {
             var id = unchecked((ushort)Interlocked.Increment(ref _nextId));

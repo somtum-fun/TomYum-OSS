@@ -53,17 +53,24 @@ public sealed class MapCommands
     private readonly BeatmapService _beatmaps;
     private readonly NowPlayingStore _nowPlaying;
     private readonly string _site;
+    private readonly string _legacySite;
 
     public MapCommands(IServiceScopeFactory scopes, BeatmapService beatmaps, NowPlayingStore nowPlaying, IConfiguration configuration)
     {
         _scopes = scopes;
         _beatmaps = beatmaps;
         _nowPlaying = nowPlaying;
-        _site = $"https://osu.{BanchoHosts.ResolveDomain(configuration)}";
+        var domain = BanchoHosts.ResolveDomain(configuration);
+        _site = $"https://osu.{domain}";
+        _legacySite = $"http://old.{domain}";
     }
 
     /// <summary>BanchoBot's reply to a <c>/np</c>: the map, its status and pp (osu! maps).</summary>
-    public async Task<string> DescribeAsync(NowPlaying np, CancellationToken cancellationToken = default)
+    public Task<string> DescribeAsync(NowPlaying np, CancellationToken cancellationToken = default) =>
+        DescribeAsync(np, legacy: false, cancellationToken);
+
+    /// <summary>BanchoBot's reply to a <c>/np</c>, using the classic plain-HTTP site link when <paramref name="legacy"/> is true.</summary>
+    public async Task<string> DescribeAsync(NowPlaying np, bool legacy, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(np);
 
@@ -74,9 +81,10 @@ public sealed class MapCommands
 
         var status = _beatmaps.GetStatusOverride(beatmap.Id) ?? beatmap.Status;
         var mods = ModNames(np.Mods);
+        var site = legacy ? _legacySite : _site;
         var parts = new List<string>
         {
-            $"[{_site}/b/{beatmap.Id.ToString(CultureInfo.InvariantCulture)} {beatmap.FullName}]{(mods.Length > 0 ? " +" + mods : string.Empty)}",
+            $"[{site}/b/{beatmap.Id.ToString(CultureInfo.InvariantCulture)} {beatmap.FullName}]{(mods.Length > 0 ? " +" + mods : string.Empty)}",
             "★" + beatmap.StarRating.ToString("0.00", CultureInfo.InvariantCulture),
             StatusName(status),
         };

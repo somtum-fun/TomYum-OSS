@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using SkiaSharp;
 using TomYum.Bancho;
 using TomYum.Domain.Entities;
 using TomYum.Domain.Enums;
@@ -24,6 +25,9 @@ namespace TomYum.Server.Beatmaps;
 public static partial class StableClientEndpoints
 {
     private const int MaxScreenshotBytes = 8 * 1024 * 1024;
+    private const int MaxBeatmapInfoBytes = 512 * 1024;
+    private const int MaxBeatmapInfoFilenames = 2000;
+    private const int MaxMapFileBytes = 8 * 1024 * 1024;
 
     /// <summary>Screenshots a player may upload in an hour (each is up to 8 MB on the server's disk).</summary>
     public const int ScreenshotsPerHour = 30;
@@ -70,8 +74,14 @@ public static partial class StableClientEndpoints
         // osu!coins, the April Fools' joke of b20150331: the client reads the reply as a number on the
         // game thread (a missing one could crash it). Nobody has coins here.
         app.MapMethods("/web/coins.php", [HttpMethods.Get, HttpMethods.Post], () => Results.Text("0", "text/plain")).RequireHost(hosts).DisableAntiforgery();
+        // Old clients' in-game help overlay and plain-HTTP updater changelog requests.
+        app.MapGet("/web/osu-gethelp.php", () => Results.Text(string.Empty, "text/plain")).RequireHost(hosts);
+        app.MapGet("/p/changelog", (HttpContext context, IConfiguration configuration) =>
+            context.Request.Query.ContainsKey("updater")
+                ? Results.Text(string.Empty, "text/plain")
+                : Results.Redirect($"http://old.{BanchoHosts.ResolveDomain(configuration)}/p/changelog")).RequireHost(hosts);
 
-        app.MapPost("/web/osu-getbeatmapinfo.php", HandleBeatmapInfoAsync).RequireHost(hosts);
+        app.MapPost("/web/osu-getbeatmapinfo.php", HandleBeatmapInfoAsync).RequireHost(hosts).RequireRateLimiting(AddressLimits.MapInfo);
         app.MapGet("/web/maps/{filename}", HandleMapFileAsync).RequireHost(hosts).RequireRateLimiting(AddressLimits.MapFiles);
         app.MapGet("/web/osu-addfavourite.php", HandleAddFavouriteAsync).RequireHost(hosts);
         app.MapGet("/web/osu-getfavourites.php", HandleFavouritesAsync).RequireHost(hosts);
@@ -147,12 +157,18 @@ public static partial class StableClientEndpoints
         if (user is null)
             return Results.Unauthorized();
 
+        if (context.Request.ContentLength is long declared && declared > MaxBeatmapInfoBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        var body = await BanchoEndpoints.ReadBodyBoundedAsync(context.Request, MaxBeatmapInfoBytes, cancellationToken).ConfigureAwait(false);
+        if (body is null)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
         List<string> filenames;
         try
         {
-            using var document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken).ConfigureAwait(false);
+            using var document = JsonDocument.Parse(body);
             filenames = document.RootElement.TryGetProperty("Filenames", out var list) && list.ValueKind == JsonValueKind.Array
-                ? list.EnumerateArray().Select(f => f.GetString() ?? string.Empty).ToList()
+                ? list.EnumerateArray().Take(MaxBeatmapInfoFilenames).Select(f => f.GetString() ?? string.Empty).ToList()
                 : [];
         }
         catch (JsonException)
@@ -160,7 +176,7 @@ public static partial class StableClientEndpoints
             return Results.BadRequest();
         }
 
-        var found = (await website.FindByFilenamesAsync(filenames.Take(2000).ToList(), cancellationToken).ConfigureAwait(false))
+        var found = (await website.FindByFilenamesAsync(filenames, cancellationToken).ConfigureAwait(false))
             .GroupBy(m => m.Filename, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var grades = await website.BestGradesAsync(user.Id, found.Values.Select(m => m.BeatmapId).ToList(), cancellationToken).ConfigureAwait(false);
@@ -205,11 +221,11 @@ public static partial class StableClientEndpoints
         try
         {
             using var http = factory.CreateClient(DirectEndpoints.HttpClientName);
-            using var upstream = await http.GetAsync(official, cancellationToken).ConfigureAwait(false);
+            using var upstream = await http.GetAsync(official, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             if (!upstream.IsSuccessStatusCode)
                 return Results.NotFound();
-            var bytes = await upstream.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            return bytes.Length == 0 ? Results.NotFound() : Results.File(bytes, "application/octet-stream", filename);
+            var bytes = await ReadContentBoundedAsync(upstream.Content, MaxMapFileBytes, cancellationToken).ConfigureAwait(false);
+            return bytes is not { Length: > 0 } ? Results.NotFound() : Results.File(bytes, "application/octet-stream", filename);
         }
         catch (HttpRequestException)
         {
@@ -332,7 +348,10 @@ public static partial class StableClientEndpoints
                 if (author is null || author.IsRestricted)
                     continue;
                 var format = CommentFormat(author.Privileges, oldClient) + (comment.Colour is { } shade ? "|" + shade : string.Empty);
-                lines.Add(string.Create(CultureInfo.InvariantCulture, $"{comment.Time}\t{comment.TargetType}\t{format}\t{comment.Text}"));
+                var safeText = SanitizeCommentText(comment.Text);
+                if (safeText.Length == 0)
+                    continue;
+                lines.Add(string.Create(CultureInfo.InvariantCulture, $"{comment.Time}\t{comment.TargetType}\t{format}\t{safeText}"));
             }
             return Results.Text(string.Join('\n', lines), "text/plain");
         }
@@ -342,7 +361,7 @@ public static partial class StableClientEndpoints
         // Restricted and silenced players can't comment, like they can't chat.
         if (user.IsRestricted || user.SilenceEndUtc > DateTimeOffset.UtcNow)
             return Results.Text(string.Empty, "text/plain");
-        var text = form["comment"].ToString().Trim();
+        var text = SanitizeCommentText(form["comment"].ToString());
         if (text.Length is 0 or > 80 || !int.TryParse(form["starttime"], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var time))
             return Results.BadRequest();
         var (targetType, targetId) = form["target"].ToString() switch
@@ -383,6 +402,38 @@ public static partial class StableClientEndpoints
         : privileges.HasFlag(UserPrivileges.Supporter) ? (oldClient ? "subscriber" : "supporter")
         : string.Empty;
 
+    /// <summary>Strips control characters (CR/LF/TAB) so a comment cannot inject extra wire lines or format columns.</summary>
+    internal static string SanitizeCommentText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+        var sb = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch))
+                continue;
+            sb.Append(ch);
+        }
+        return sb.ToString().Trim();
+    }
+
+    internal static async Task<byte[]?> ReadContentBoundedAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is long declared && declared > maxBytes)
+            return null;
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[Math.Min(16 * 1024, maxBytes)];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+                return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
     /// <summary>
     /// An uploaded screenshot (form: <c>u</c>, <c>p</c>, file <c>ss</c>; builds up to 2015 send <c>u</c> and
     /// <c>p</c> in the query); answers its file name.
@@ -397,6 +448,8 @@ public static partial class StableClientEndpoints
         var passwordMd5 = form["p"].ToString() is { Length: > 0 } passInForm ? passInForm : query["p"].ToString();
         if (await UserAsync(context, username, passwordMd5, cancellationToken).ConfigureAwait(false) is not { } user)
             return Results.Unauthorized();
+        if (user.IsRestricted || user.SilenceEndUtc > DateTimeOffset.UtcNow)
+            return Results.Forbid();
         if (form.Files.GetFile("ss") is not { Length: > 0 and <= MaxScreenshotBytes } upload)
             return Results.BadRequest();
         // The cluster's limit, not each node's (docs/scaling.md): counted in Redis when clustered.
@@ -409,7 +462,16 @@ public static partial class StableClientEndpoints
         using var buffer = new MemoryStream();
         await upload.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
         var bytes = buffer.ToArray();
-        var extension = bytes is [0x89, 0x50, 0x4E, 0x47, ..] ? "png" : bytes is [0xFF, 0xD8, ..] ? "jpg" : null;
+        using var data = SKData.CreateCopy(bytes);
+        using var codec = SKCodec.Create(data);
+        if (codec is null || !ImageLimits.IsWithinLimit(codec))
+            return Results.BadRequest();
+        var extension = codec.EncodedFormat switch
+        {
+            SKEncodedImageFormat.Png => "png",
+            SKEncodedImageFormat.Jpeg => "jpg",
+            _ => null,
+        };
         if (extension is null)
             return Results.BadRequest();
 

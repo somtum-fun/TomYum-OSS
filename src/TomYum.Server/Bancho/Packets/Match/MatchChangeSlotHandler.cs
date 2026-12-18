@@ -20,8 +20,9 @@ public sealed class MatchChangeSlotHandler : IClientPacketHandler
 
         lock (match.SyncRoot)
         {
+            if (match.InProgress) return Task.CompletedTask;
             var src = match.IndexOf(context.Player.UserId);
-            if (src < 0 || match.Slots[target].Status != SlotStatus.Open || match.PlayersLocked) return Task.CompletedTask;
+            if (src < 0 || match.Slots[src].Status == SlotStatus.Playing || match.Slots[target].Status != SlotStatus.Open || match.PlayersLocked) return Task.CompletedTask;
 
             match.Slots[target].Status = match.Slots[src].Status;
             match.Slots[target].UserId = context.Player.UserId;

@@ -308,7 +308,10 @@ public static class SubmissionEndpoints
         var tokens = context.RequestServices.GetRequiredService<LazerTokens>();
         if (await tokens.UserIdAsync(context.Request, cancellationToken).ConfigureAwait(false) is not { } userId)
             return null;
-        return await context.RequestServices.GetRequiredService<IUserRepository>().GetByIdAsync(userId, cancellationToken).ConfigureAwait(false);
+        var user = await context.RequestServices.GetRequiredService<IUserRepository>().GetByIdAsync(userId, cancellationToken).ConfigureAwait(false);
+        if (user is null || !await TomYum.Server.Bancho.AccountAccess.CanAuthenticateAsync(user, context.RequestServices, cancellationToken).ConfigureAwait(false))
+            return null;
+        return user;
     }
 
     /// <summary>Lazer shows the <c>error</c> of a 422; 403 and 404 carry it too.</summary>

@@ -274,6 +274,7 @@ public sealed class BeatmapSubmissions
     public async Task<int> DescribeAsync(User user, int setId, bool complete, string? description, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);
+        CheckStanding(user);
         var record = await OwnedSetAsync(user, setId, cancellationToken).ConfigureAwait(false);
         var target = complete ? CustomBeatmapSet.Pending : CustomBeatmapSet.Wip;
         var now = _time.GetUtcNow().UtcDateTime;

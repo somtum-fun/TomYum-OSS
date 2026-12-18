@@ -21,10 +21,12 @@ public sealed class MatchSkipRequestHandler : IClientPacketHandler
         int playingCount;
         lock (match.SyncRoot)
         {
+            if (!match.InProgress) return Task.CompletedTask;
             slotIdx = match.IndexOf(context.Player.UserId);
+            if (slotIdx < 0 || match.Slots[slotIdx].Status != SlotStatus.Playing) return Task.CompletedTask;
             match.SkipRequests.Add(context.Player.UserId);
             playingCount = match.PlayingCount();
-            allSkipped   = match.SkipRequests.Count >= playingCount;
+            allSkipped   = playingCount > 0 && match.SkipRequests.Count >= playingCount;
             if (allSkipped) match.SkipRequests.Clear();
         }
 

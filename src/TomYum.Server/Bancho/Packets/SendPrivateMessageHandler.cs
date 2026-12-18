@@ -63,7 +63,7 @@ public sealed class SendPrivateMessageHandler : IClientPacketHandler
             _chatLog?.Record(context.Player.UserId, sender, BanchoBot.Name, text, BanchoBot.UserId);
             // A /np gets the map's details and pp; anything else is a command (or a friendly hint).
             var reply = nowPlaying is not null && context.Services.GetService<MapCommands>() is { } maps
-                ? await maps.DescribeAsync(nowPlaying, cancellationToken).ConfigureAwait(false)
+                ? await maps.DescribeAsync(nowPlaying, context.Player.Build.IsLegacy, cancellationToken).ConfigureAwait(false)
                 : await _bot.TryHandleCommandAsync(
                     context.Player, text, context.Player.Presence.Privileges, cancellationToken).ConfigureAwait(false)
                   ?? "Hi! I only respond to commands — try !help.";

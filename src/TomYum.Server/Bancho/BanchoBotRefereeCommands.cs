@@ -31,7 +31,7 @@ public sealed partial class BanchoBotCommands
 
         var sub = parts[1].ToLowerInvariant();
         if (sub == "make")
-            return MpMake(caller, parts);
+            return MpMake(caller, parts, privileges);
 
         // The room: the #mp_<id> it was typed in, else the caller's own, else the newest one they referee.
         var match = channel is not null && channel.StartsWith("#mp_", StringComparison.Ordinal)
@@ -97,13 +97,30 @@ public sealed partial class BanchoBotCommands
 
     // ---- making and closing a referee room ----
 
+    /// <summary>Maximum concurrent open !mp make referee rooms a non-staff user may hold.</summary>
+    internal const int MaxRefereeRoomsPerUser = 2;
+
     /// <summary>!mp make &lt;name&gt;: an empty room the caller referees from #mp_&lt;id&gt;, open until !mp close.</summary>
-    private string? MpMake(OnlinePlayer caller, string[] parts)
+    private string? MpMake(OnlinePlayer caller, string[] parts, BanchoPrivileges privileges)
     {
         if (parts.Length < 3)
             return "Usage: !mp make <name>";
         if (caller.IsRestricted)
             return "Your account is restricted, so you can't make rooms.";
+        if (!IsStaff(privileges))
+        {
+            var openRefRooms = 0;
+            foreach (var existing in _matches.All)
+            {
+                lock (existing.SyncRoot)
+                {
+                    if (existing.RefereeRoom && existing.Referees.Contains(caller.UserId))
+                        openRefRooms++;
+                }
+            }
+            if (openRefRooms >= MaxRefereeRoomsPerUser)
+                return string.Create(CultureInfo.InvariantCulture, $"You already have {openRefRooms} open referee rooms. Close one with !mp close first.");
+        }
         if (!caller.RoomRate.TryTake(DateTimeOffset.UtcNow))
             return "You're making rooms a little too fast. Wait a minute, then try again.";
 
@@ -162,8 +179,13 @@ public sealed partial class BanchoBotCommands
                 MatchBroadcast.RemovePlayer(match, player, _players, _matches);
         }
 
-        match.CountdownCts?.Cancel();
-        match.CountdownCts = null;
+        CancellationTokenSource? countdown;
+        lock (match.SyncRoot)
+        {
+            countdown = match.CountdownCts;
+            match.CountdownCts = null;
+        }
+        countdown?.Cancel();
         foreach (var watcher in match.TournamentWatchers.ToArray())
         {
             watcher.WatchingMatchId = null;
@@ -493,10 +515,15 @@ public sealed partial class BanchoBotCommands
 
     private static string MpAbortTimer(Match match)
     {
-        if (match.CountdownCts is not { } cts)
+        CancellationTokenSource? cts;
+        lock (match.SyncRoot)
+        {
+            cts = match.CountdownCts;
+            match.CountdownCts = null;
+        }
+        if (cts is null)
             return "There's no countdown running.";
         cts.Cancel();
-        match.CountdownCts = null;
         return "Countdown aborted.";
     }
 

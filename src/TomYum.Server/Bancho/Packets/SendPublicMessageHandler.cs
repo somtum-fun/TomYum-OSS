@@ -44,9 +44,11 @@ public sealed class SendPublicMessageHandler : IClientPacketHandler
 
         // Long messages are cut; too many too fast are dropped, and the sender is told.
         text = ChatLimits.Cut(text, ChatLimits.MaxMessageLength);
-        // A referee's !mp commands in the room's #mp_<id> come in bursts (a pasted set/map/mods/team list): not rate
-        // limited. Someone who isn't in that room's chat is dropped below anyway.
-        var refereeCommand = target.StartsWith("#mp_", StringComparison.Ordinal) && text.StartsWith("!mp ", StringComparison.OrdinalIgnoreCase);
+        // Only staff (or tournament staff) running !mp bursts in a room's #mp_<id> skip the chat rate limit;
+        // ordinary players cannot bypass ChatRate by prefixing messages with "!mp ".
+        var refereeCommand = target.StartsWith("#mp_", StringComparison.Ordinal)
+            && text.StartsWith("!mp ", StringComparison.OrdinalIgnoreCase)
+            && ChannelLocks.IsStaff(context.Player.Presence.Privileges);
         if (!refereeCommand && !context.Player.ChatRate.TryTake(DateTimeOffset.UtcNow))
         {
             ChatEncoder.WriteMessage(context.Response, new BanchoMessage(BanchoBot.Name, ChatLimits.TooFast, target, BanchoBot.UserId));

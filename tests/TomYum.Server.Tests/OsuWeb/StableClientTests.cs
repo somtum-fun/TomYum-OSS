@@ -88,7 +88,7 @@ public sealed class StableClientTests : OsuWebDatabaseTest, IDisposable
     {
         var (services, _) = await SetUpAsync();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Screenshots:Path"] = Path.Combine(_directory, "ss") }).Build();
-        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.ContentType = "multipart/form-data; boundary=x";
         context.Request.Form = new FormCollection(

@@ -4,7 +4,9 @@ namespace TomYum.Server.Bancho.Packets.Match;
 
 /// <summary>
 /// MATCH_CHANGE_SETTINGS (41): host sends a full match composite with updated settings
-/// (new beatmap, name, mods, team type, etc.). Apply and broadcast.
+/// (new beatmap, name, mods, team type, etc.). Only room settings are applied; client-supplied
+/// slot statuses, teams, and user IDs are ignored so neither a crafted packet nor a concurrent
+/// join/leave/ready race can inject ghost slots or overwrite player states.
 /// </summary>
 public sealed class MatchChangeSettingsHandler : IClientPacketHandler
 {
@@ -16,34 +18,54 @@ public sealed class MatchChangeSettingsHandler : IClientPacketHandler
         var match = context.Matches.GetByUserId(context.Player.UserId);
         if (match is null || match.HostUserId != context.Player.UserId) return Task.CompletedTask;
 
-        var reader = new BanchoPacketReader(context.Payload.Span);
+        var args = MatchEncoder.ReadCreateArgs(context.Payload.Span);
+
         lock (match.SyncRoot)
         {
-            // Preserve player slot membership; only update settings fields.
-            var prevSlotStatuses = new SlotStatus[16];
-            var prevSlotUsers    = new int[16];
-            var prevSlotTeams    = new byte[16];
-            for (var i = 0; i < 16; i++)
-            {
-                prevSlotStatuses[i] = match.Slots[i].Status;
-                prevSlotUsers[i]    = match.Slots[i].UserId;
-                prevSlotTeams[i]    = match.Slots[i].Team;
-            }
+            if (match.InProgress)
+                return Task.CompletedTask;
 
-            MatchEncoder.ReadMatchComposite(reader, match);
+            var newName    = ChatLimits.Cut(args.Name, 50);
+            var newMapName = ChatLimits.Cut(args.MapName, 256);
+            var newMapMd5  = ChatLimits.Cut(args.MapMd5, 32);
 
-            // Restore player occupancy — the client sends its own view of the slots which may
-            // differ from the server's (e.g. the host doesn't know about concurrent changes).
-            for (var i = 0; i < 16; i++)
+            var mapChanged      = match.MapId != args.MapId || !string.Equals(match.MapMd5, newMapMd5, StringComparison.Ordinal);
+            var freeModsChanged = match.FreeMods != args.FreeMods;
+            var teamTypeValid   = Enum.IsDefined(args.TeamType);
+            var teamTypeChanged = teamTypeValid && match.TeamType != args.TeamType;
+
+            match.Name     = newName;
+            if (!string.IsNullOrEmpty(args.Password))
+                match.Password = ChatLimits.Cut(args.Password, 64);
+            match.MapName  = newMapName;
+            match.MapId    = args.MapId;
+            match.MapMd5   = newMapMd5;
+            match.Mods     = args.FreeMods ? args.Mods & MatchChangeModsHandler.SpeedMods : args.Mods;
+            match.FreeMods = args.FreeMods;
+            match.Seed     = args.Seed;
+
+            if (args.Mode <= 3)
+                match.Mode = args.Mode;
+            if (Enum.IsDefined(args.WinCondition))
+                match.WinCondition = args.WinCondition;
+            if (teamTypeValid)
+                match.TeamType = args.TeamType;
+
+            var isTeamMode = match.TeamType is MatchTeamType.TeamVs or MatchTeamType.TagTeamVs;
+
+            foreach (var slot in match.Slots)
             {
-                if (prevSlotUsers[i] != 0)
-                {
-                    match.Slots[i].UserId = prevSlotUsers[i];
-                    match.Slots[i].Team   = prevSlotTeams[i];
-                    // Only restore status if the slot still has the player.
-                    if (!match.Slots[i].HasPlayer)
-                        match.Slots[i].Status = prevSlotStatuses[i];
-                }
+                if (!slot.HasPlayer)
+                    continue;
+
+                if (mapChanged && slot.Status is SlotStatus.Ready or SlotStatus.NoMap)
+                    slot.Status = SlotStatus.NotReady;
+
+                if (freeModsChanged)
+                    slot.Mods = 0;
+
+                if (teamTypeChanged)
+                    slot.Team = isTeamMode ? (slot.Team == 0 ? (byte)1 : slot.Team) : (byte)0;
             }
         }
 

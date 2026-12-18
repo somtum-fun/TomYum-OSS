@@ -27,7 +27,7 @@ public sealed class PluginRouteTableTests
     public void ACatchAllRoute_StillNeverMatchesTheCoresPaths()
     {
         var table = new PluginRouteTable();
-        var http = new ScopedHttpRouteRegistry(table, "wide");
+        var http = new ScopedHttpRouteRegistry(table, "wide", isTrusted: true);
         using var any = http.Map("GET", "/{first}/{second}", Ok);
         using var api = http.Map("GET", "/v1/{endpoint}", Ok, subdomain: "api");
 

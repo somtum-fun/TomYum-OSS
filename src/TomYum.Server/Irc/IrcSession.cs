@@ -334,8 +334,13 @@ public sealed class IrcSession : IDisposable
                     : SendAsync(Host, "306", _nick, "You have been marked as being away")).ConfigureAwait(false);
                 break;
             case "ISON":
+                var isStaff = (_player!.Presence.Privileges & (BanchoPrivileges.Moderator | BanchoPrivileges.Developer | BanchoPrivileges.Owner)) != 0;
                 var online = line.Parameters.SelectMany(p => p.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    .Where(nick => _players.GetByUsername(nick.Replace('_', ' ')) is not null || _players.GetByUsername(nick) is not null);
+                    .Where(nick =>
+                    {
+                        var found = _players.GetByUsername(nick.Replace('_', ' ')) ?? _players.GetByUsername(nick);
+                        return found is not null && (isStaff || PlayerRegistry.IsVisibleTo(found, _player.UserId));
+                    });
                 await SendAsync(Host, "303", _nick, string.Join(' ', online)).ConfigureAwait(false);
                 break;
             default:

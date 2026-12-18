@@ -54,14 +54,19 @@ public static class GameMode
     private const int RelaxBit = 1 << 7;       // osu! legacy mod bit for Relax
     private const int AutopilotBit = 1 << 13;  // osu! legacy mod bit for Autopilot (Relax2)
 
+    /// <summary>Whether <paramref name="gameMode"/> is a supported stat/leaderboard mode (0–6 or 8).</summary>
+    public static bool IsValid(int gameMode) => gameMode is (>= 0 and <= 6) or AutopilotOffset;
+
     /// <summary>
     /// Folds a vanilla ruleset (0-3) and a legacy mod bitmask into the combined gamemode, without
-    /// depending on the protocol Mods enum. Autopilot takes precedence over Relax.
+    /// depending on the protocol Mods enum. Autopilot applies only to osu!std (8) and Relax only to
+    /// std/taiko/catch (4-6); invalid ruleset ids fall back to 0.
     /// </summary>
     public static int FromLegacyMods(int vanillaMode, int legacyMods)
     {
-        if ((legacyMods & AutopilotBit) != 0) return vanillaMode + AutopilotOffset;
-        if ((legacyMods & RelaxBit) != 0) return vanillaMode + RelaxOffset;
+        if (vanillaMode is < 0 or > 3) return 0;
+        if ((legacyMods & AutopilotBit) != 0 && vanillaMode == 0) return AutopilotOffset;
+        if ((legacyMods & RelaxBit) != 0 && vanillaMode < 3) return vanillaMode + RelaxOffset;
         return vanillaMode;
     }
 

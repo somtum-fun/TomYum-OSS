@@ -78,6 +78,7 @@ public static class GatewayLink
     /// </summary>
     public static void MapGatewayBancho(this IEndpointRouteBuilder app, string[] hosts)
     {
+        var banchoLimit = new TomYum.Server.Irc.IrcConnectionLimit(16);
         app.Map("/_gateway/bancho", async (HttpContext context, GatewayOptions options, IServiceProvider services,
             ILogger<TomYum.Server.Bancho.TcpBanchoServer> logger, IHostApplicationLifetime lifetime) =>
         {
@@ -85,14 +86,28 @@ public static class GatewayLink
                 return Results.NotFound();
 
             // The gateway's player address, put in X-Real-IP by UseGatewayLink.
-            var player = IPAddress.TryParse(TomYum.Server.Bancho.LoginIps.ClientAddress(context), out var parsed) ? parsed : null;
-            using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-            await using var stream = WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false);
-            using var session = new TomYum.Server.Bancho.TcpBanchoSession(stream, player, services, logger);
-            using var stopping = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
-            await RunAsync(session.RunAsync, stopping.Token).ConfigureAwait(false);
-            await CloseAsync(socket).ConfigureAwait(false);
-            return Results.Empty;
+            var player = IPAddress.TryParse(TomYum.Server.Bancho.LoginIps.ClientAddress(context), out var parsed)
+                ? (parsed.IsIPv4MappedToIPv6 ? parsed.MapToIPv4() : parsed)
+                : null;
+            var counted = player is not null && !TomYum.Server.Bancho.LoginIps.IsPrivate(player);
+            if (counted && !banchoLimit.TryAdd(player!))
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+
+            try
+            {
+                using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+                await using var stream = WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false);
+                using var session = new TomYum.Server.Bancho.TcpBanchoSession(stream, player, services, logger);
+                using var stopping = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+                await RunAsync(session.RunAsync, stopping.Token).ConfigureAwait(false);
+                await CloseAsync(socket).ConfigureAwait(false);
+                return Results.Empty;
+            }
+            finally
+            {
+                if (counted)
+                    banchoLimit.Remove(player!);
+            }
         }).RequireHost(hosts);
     }
 

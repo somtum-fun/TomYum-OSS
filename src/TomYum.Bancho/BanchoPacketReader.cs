@@ -173,6 +173,8 @@ public ref struct BanchoPacketReader
             return [];
         }
 
+        EnsureAvailable(count * sizeof(int));
+
         var values = new int[count];
         for (var i = 0; i < count; i++)
         {

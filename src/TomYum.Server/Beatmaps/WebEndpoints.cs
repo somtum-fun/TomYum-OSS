@@ -15,19 +15,23 @@ public static class WebEndpoints
         ArgumentNullException.ThrowIfNull(app);
 
         app.MapGet("/web/osu-osz2-getscores.php", HandleGetScoresAsync)
-            .RequireHost(hosts);
+            .RequireHost(hosts)
+            .RequireRateLimiting(AddressLimits.ScoreBoards);
         // Numbered builds' leaderboards (b1122, docs/old-clients.md): the same, in their older reply.
         app.MapGet("/web/osu-getscores6.php", HandleGetScoresAsync)
-            .RequireHost(hosts);
+            .RequireHost(hosts)
+            .RequireRateLimiting(AddressLimits.ScoreBoards);
         // …and those of 2008–2009 (b337–b534.test), each in its own older reply.
         foreach (var version in new[] { 2, 3, 4, 5 })
         {
             app.MapGet(string.Create(CultureInfo.InvariantCulture, $"/web/osu-getscores{version}.php"), HandleGetScoresAsync)
-                .RequireHost(hosts);
+                .RequireHost(hosts)
+                .RequireRateLimiting(AddressLimits.ScoreBoards);
         }
         // b337's song select asks for the status of the maps it has no status for.
         app.MapGet("/web/osu-getstatus.php", HandleGetStatusAsync)
-            .RequireHost(hosts);
+            .RequireHost(hosts)
+            .RequireRateLimiting(AddressLimits.ScoreBoards);
 
         // The 1-10 rating after playing a map (kept with the website's ratings).
         app.MapGet("/web/osu-rate.php", HandleRateAsync)
@@ -115,16 +119,27 @@ public static class WebEndpoints
         // scores never mix with vanilla. The combined mode also picks the sort (pp vs score).
         var modsArg = BoardMods(context.Request, requesterId, registry);
         var gameMode = ((Mods)modsArg).ToGameMode(mode);
-        if (requesterId is { } requester && restricted.Contains(requester)
-            && (await users.GetByIdAsync(requester, cancellationToken).ConfigureAwait(false) is not { } requesterUser
-                || context.Request.Query["ha"].ToString() is not { Length: > 0 } passwordMd5
-                || !await passwords.VerifyAsync(passwordMd5, requesterUser.PasswordBcrypt, cancellationToken).ConfigureAwait(false)))
-        {
-            requesterId = null;
-        }
 
         // The tab in song select (`v`): 1 global, 2 selected mods, 3 friends, 4 country.
         _ = int.TryParse(context.Request.Query["v"].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var boardType);
+
+        // Authenticate when the requester is restricted (shadow leaderboard) or asking for a private tab (friends).
+        var needsAuth = requesterId is { } checkId && (restricted.Contains(checkId) || boardType == FriendsBoard);
+        if (needsAuth && requesterId is { } requester)
+        {
+            var authed = await users.GetByIdAsync(requester, cancellationToken).ConfigureAwait(false) is { } requesterUser
+                && context.Request.Query["ha"].ToString() is { Length: > 0 } passwordMd5
+                && await passwords.VerifyAsync(passwordMd5, requesterUser.PasswordBcrypt, cancellationToken).ConfigureAwait(false)
+                && (context.RequestServices is null || await AccountAccess.CanAuthenticateAsync(requesterUser, context.RequestServices, cancellationToken).ConfigureAwait(false));
+            if (!authed)
+            {
+                if (restricted.Contains(requester))
+                    requesterId = null;
+                if (boardType == FriendsBoard)
+                    boardType = 1;
+            }
+        }
+
         var board = await BoardAsync(context, scores, users, md5, gameMode, boardType, modsArg, requesterId, cancellationToken).ConfigureAwait(false);
         if (requesterId is { } viewer && version is 0 or >= 4)
         {
@@ -450,14 +465,18 @@ public static class WebEndpoints
         if (name.Length > 0 || passwordMd5.Length > 0)
         {
             var viewer = await users.GetBySafeNameAsync(User.MakeSafeName(name), cancellationToken).ConfigureAwait(false);
-            if (viewer is null || passwordMd5.Length == 0 || !await passwords.VerifyAsync(passwordMd5, viewer.PasswordBcrypt, cancellationToken).ConfigureAwait(false))
+            if (viewer is null || passwordMd5.Length == 0
+                || !await passwords.VerifyAsync(passwordMd5, viewer.PasswordBcrypt, cancellationToken).ConfigureAwait(false)
+                || (context.RequestServices is not null && !await AccountAccess.CanAuthenticateAsync(viewer, context.RequestServices, cancellationToken).ConfigureAwait(false)))
+            {
                 return Results.Unauthorized();
+            }
             viewerId = viewer.Id;
         }
 
-        // A restricted player's replays are hidden like their scores, except from themselves.
+        // A restricted player's or failed play's replays are hidden from everyone except their owner.
         var score = await scores.GetByIdAsync(scoreId, cancellationToken).ConfigureAwait(false);
-        if (score is null || (restricted.Contains(score.UserId) && score.UserId != viewerId))
+        if (score is null || ((restricted.Contains(score.UserId) || !score.Passed) && score.UserId != viewerId))
             return Results.NotFound();
 
         // Path.GetFullPath resolves relative paths against the process working directory.

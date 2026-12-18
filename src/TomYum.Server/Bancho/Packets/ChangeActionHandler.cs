@@ -34,11 +34,12 @@ public sealed class ChangeActionHandler : IClientPacketHandler
         presence.ActionInfo = ChatLimits.Cut(reader.ReadString(), MaxInfoLength);
         presence.BeatmapMd5 = ChatLimits.Cut(reader.ReadString(), 32);
         presence.Mods       = (Mods)reader.ReadUInt32();
-        var newMode         = reader.ReadByte();
+        var rawMode         = reader.ReadByte();
         presence.BeatmapId  = reader.ReadInt32();
 
-        // The wire playmode stays vanilla (0-3); stats are keyed by the combined gamemode so
-        // toggling Relax/Autopilot in song-select shows that variant's stats.
+        // The wire playmode must be a valid vanilla ruleset (0-3); reject out-of-range bytes so a
+        // crafted packet cannot trigger bogus user_stats rows.
+        var newMode = rawMode <= 3 ? rawMode : (presence.Mode <= 3 ? presence.Mode : (byte)0);
         presence.Mode = newMode;
         var newGameMode = presence.Mods.ToGameMode(newMode);
 

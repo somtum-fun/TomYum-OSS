@@ -43,6 +43,12 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
             return null;
 
         var path = _resolver?.ResolveAssemblyToPath(assemblyName);
-        return path is null ? null : LoadFromAssemblyPath(path);
+        if (path is null || !File.Exists(path))
+            return null;
+
+        // Load dependency DLLs from a stream too so subfolder plugins (e.g. plugins/tomyum-discord/)
+        // don't lock their NuGet dependency files on disk during hot-reload.
+        using var stream = File.OpenRead(path);
+        return LoadFromStream(stream);
     }
 }

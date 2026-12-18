@@ -17,7 +17,7 @@ public sealed class MatchChangePasswordHandler : IClientPacketHandler
         if (match is null || match.HostUserId != context.Player.UserId) return Task.CompletedTask;
 
         var reader = new BanchoPacketReader(context.Payload.Span);
-        var newPw  = reader.ReadString();
+        var newPw  = ChatLimits.Cut(reader.ReadString(), 64);
 
         lock (match.SyncRoot) { match.Password = newPw; }
 

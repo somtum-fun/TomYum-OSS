@@ -36,6 +36,7 @@ public sealed class PluginLoader : IPluginLoader
     private readonly bool _allowLooseSource;
     private readonly Action<string, Exception?>? _log;
     private readonly ConcurrentDictionary<IPlugin, PluginLoadContext> _contexts = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<IPlugin, string> _sources = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Creates the loader.</summary>
     /// <param name="allowLooseSource">When false, loose <c>.cs</c> folders are ignored (only <c>.dll</c> plugins load).</param>
@@ -60,7 +61,7 @@ public sealed class PluginLoader : IPluginLoader
         {
             try
             {
-                loaded.AddRange(LoadCompiled(dll));
+                loaded.AddRange(LoadCompiled(dll, dll));
             }
             catch (Exception ex)
             {
@@ -76,7 +77,7 @@ public sealed class PluginLoader : IPluginLoader
                 continue;
             try
             {
-                loaded.AddRange(LoadCompiled(dll));
+                loaded.AddRange(LoadCompiled(dll, dir));
             }
             catch (Exception ex)
             {
@@ -110,17 +111,53 @@ public sealed class PluginLoader : IPluginLoader
     }
 
     /// <inheritdoc/>
+    public async Task<IReadOnlyList<IPlugin>> LoadFromSourceAsync(string sourcePath, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+
+        if (File.Exists(sourcePath) && sourcePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            return LoadCompiled(sourcePath, sourcePath);
+
+        if (!Directory.Exists(sourcePath))
+            return [];
+
+        var manifestPath = Path.Combine(sourcePath, "plugin.json");
+        if (File.Exists(manifestPath))
+        {
+            if (!_allowLooseSource)
+                return [];
+            var loose = await LoadLooseAsync(sourcePath, manifestPath, cancellationToken).ConfigureAwait(false);
+            return loose is null ? [] : [loose];
+        }
+
+        var dirName = Path.GetFileName(sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var dll = Path.Combine(sourcePath, dirName + ".dll");
+        if (File.Exists(dll))
+            return LoadCompiled(dll, sourcePath);
+
+        return [];
+    }
+
+    /// <inheritdoc/>
+    public string? GetSourcePath(IPlugin plugin)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
+        return _sources.TryGetValue(plugin, out var path) ? path : null;
+    }
+
+    /// <inheritdoc/>
     public Task UnloadAsync(IPlugin plugin, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plugin);
 
+        _sources.TryRemove(plugin, out _);
         if (_contexts.TryRemove(plugin, out var context))
             context.Unload();   // best-effort; the ALC is collected once no plugin objects remain rooted
 
         return Task.CompletedTask;
     }
 
-    private List<IPlugin> LoadCompiled(string dllPath)
+    private List<IPlugin> LoadCompiled(string dllPath, string? sourcePath = null)
     {
         var context = new PluginLoadContext("plugin:" + Path.GetFileNameWithoutExtension(dllPath), dllPath);
 
@@ -137,8 +174,12 @@ public sealed class PluginLoader : IPluginLoader
             return [];
         }
 
+        var trackedSource = sourcePath ?? dllPath;
         foreach (var plugin in plugins)
+        {
             _contexts[plugin] = context;
+            _sources[plugin] = trackedSource;
+        }
 
         return plugins;
     }
@@ -203,6 +244,7 @@ public sealed class PluginLoader : IPluginLoader
         }
 
         _contexts[plugin] = context;
+        _sources[plugin] = directory;
         return plugin;
     }
 

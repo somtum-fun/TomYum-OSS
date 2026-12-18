@@ -11,6 +11,15 @@
 	}
 }
 
+(block-internal) {
+	handle /_admin* {
+		respond 404
+	}
+	handle /metrics {
+		respond 404
+	}
+}
+
 (tomyum) {
 	reverse_proxy server:8080 {
 		header_up X-Real-IP {client_ip}
@@ -85,12 +94,16 @@ http://c.{$DOMAIN}, http://c1.{$DOMAIN}, http://c2.{$DOMAIN}, http://c3.{$DOMAIN
 	request_body {
 		max_size 20MB
 	}
-	import tomyum
+	import block-internal
+	handle {
+		import tomyum
+	}
 }
 
 # s.<domain>: old osu!'s static host (medal images, TomYum's). 2012-14 builds also take osu!direct
 # thumbnails (/mt/<set>[l]), previews (/mp3/preview/<set>.mp3) and avatars (/a/<id>) from it.
 http://s.{$DOMAIN} {
+	import block-internal
 	@thumb path_regexp thumb ^/mt/([0-9]+)(l?)$
 	handle @thumb {
 		import old-beatmap-asset /thumb/{re.thumb.1}{re.thumb.2}.jpg
@@ -141,10 +154,11 @@ http://osu.{$DOMAIN} {
 		max_size 110MB
 	}
 
-	# The website's InterOp API is for TomYum and ppy's services on the compose network only.
+	# The website's InterOp API and TomYum's admin/metrics endpoints are internal-only.
 	handle /_lio/* {
 		respond 404
 	}
+	import block-internal
 
 	# Unknown country (XX) has no emoji flag: show the UN flag instead of a broken image.
 	handle /assets/images/flags/1f1fd-1f1fd.svg {
@@ -183,7 +197,17 @@ http://osu.{$DOMAIN} {
 		reverse_proxy server:8080 {
 			header_up Host s.{$DOMAIN}
 			header_up X-Real-IP {client_ip}
+			header_up -X-TomYum-Forwarded
 		}
+	}
+
+	# Legacy updater changelog check (/p/changelog?updater=...): TomYum returns empty 200 over plain HTTP.
+	@legacy_changelog {
+		path /p/changelog
+		query updater=*
+	}
+	handle @legacy_changelog {
+		import tomyum
 	}
 
 	# /beatmap-submission: lazer's beatmap submission (its default, under the API URL).
@@ -244,7 +268,10 @@ http://osu.{$DOMAIN} {
 # api.<domain>: bancho.py's v1 API (/v1/..., the tomyum-bpy-api plugin), for bancho.py tools and bots.
 http://api.{$DOMAIN} {
 	import access-log
-	import tomyum
+	import block-internal
+	handle {
+		import tomyum
+	}
 }
 
 # Lazer's multiplayer, spectating and online presence (SignalR over WebSockets).

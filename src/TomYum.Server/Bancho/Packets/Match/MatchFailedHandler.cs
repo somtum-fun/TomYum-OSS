@@ -20,13 +20,14 @@ public sealed class MatchFailedHandler : IClientPacketHandler
         bool allDone;
         lock (match.SyncRoot)
         {
+            if (!match.InProgress) return Task.CompletedTask;
             slotIdx = match.IndexOf(context.Player.UserId);
-            if (slotIdx < 0) return Task.CompletedTask;
+            if (slotIdx < 0 || match.Slots[slotIdx].Status != SlotStatus.Playing) return Task.CompletedTask;
 
             // A failed player never sends MatchComplete (49). Move them to Complete so
             // AllComplete() can fire once every remaining player has finished or failed.
             match.Slots[slotIdx].Status = SlotStatus.Complete;
-            allDone = match.InProgress && match.AllComplete();
+            allDone = match.AllComplete();
         }
 
         match.History?.Failed(match, slotIdx);

@@ -41,8 +41,13 @@ public sealed class StartSpectatingHandler : IClientPacketHandler
             return;
         }
 
-        // A restricted player is invisible to everyone else; only staff may still watch them.
+        // Restricted accounts cannot spectate others; a restricted host is invisible to non-staff.
         const BanchoPrivileges Staff = BanchoPrivileges.Moderator | BanchoPrivileges.Developer | BanchoPrivileges.Owner;
+        if (spectator.IsRestricted && (spectator.Presence.Privileges & Staff) == 0)
+        {
+            Debug("spectator restricted");
+            return;
+        }
         if (!PlayerRegistry.IsVisibleTo(host, spectator.UserId) && (spectator.Presence.Privileges & Staff) == 0)
         {
             Debug("hidden (restricted)");

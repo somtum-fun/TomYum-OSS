@@ -57,6 +57,7 @@ public static class AdminEndpoints
             .AddEndpointFilter<AdminAuthFilter>();
 
         admin.MapPost("/beatmapsets/{setId:int}/import", ImportSetAsync);
+        admin.MapPlugins();
         admin.MapBadges();
         admin.MapAssetAdmin();
         admin.MapMenuBanners();

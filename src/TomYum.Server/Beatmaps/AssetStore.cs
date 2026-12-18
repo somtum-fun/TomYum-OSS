@@ -290,8 +290,9 @@ public sealed partial class AssetStore
     private string FullPath(string relative)
     {
         var full = Path.GetFullPath(Path.Combine(_root, relative));
+        var rootPrefix = Path.TrimEndingDirectorySeparator(_root) + Path.DirectorySeparatorChar;
         // IsManagedPath keeps paths plain; this is the last word on staying inside the cache.
-        if (!full.StartsWith(_root, StringComparison.Ordinal))
+        if (!full.StartsWith(rootPrefix, StringComparison.Ordinal))
             throw new InvalidOperationException("Path outside the asset cache.");
         return full;
     }

@@ -108,7 +108,7 @@ public sealed class TcpBanchoServer : BackgroundService
                     client.Dispose();
                     continue;
                 }
-                var session = new TcpBanchoSession(client, _options.ProxyProtocol, _services, _logger);
+                var session = new TcpBanchoSession(client, _options.ProxyProtocol, _services, _logger, _options.ProxyProtocol ? _perAddress : null);
                 _ = Task.Run(async () =>
                 {
                     try
@@ -153,17 +153,19 @@ internal sealed class TcpBanchoSession : IDisposable
     private readonly bool _proxyProtocol;
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
+    private readonly TomYum.Server.Irc.IrcConnectionLimit? _proxiedLimit;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private Stream? _stream;
     private IPAddress? _address;
     private long _lastWriteTicks = Environment.TickCount64;
 
-    public TcpBanchoSession(TcpClient client, bool proxyProtocol, IServiceProvider services, ILogger logger)
+    public TcpBanchoSession(TcpClient client, bool proxyProtocol, IServiceProvider services, ILogger logger, TomYum.Server.Irc.IrcConnectionLimit? proxiedLimit = null)
     {
         _client = client;
         _proxyProtocol = proxyProtocol;
         _services = services;
         _logger = logger;
+        _proxiedLimit = proxiedLimit;
     }
 
     /// <summary>A connection relayed by the gateway: its stream, and the player's address as the gateway saw it.</summary>
@@ -192,6 +194,9 @@ internal sealed class TcpBanchoSession : IDisposable
 
         // Up to the login (and the PROXY header before it): within LoginTimeout.
         string? loginBody = null;
+        IPAddress? countedAddress = null;
+        try
+        {
         using (var loginTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
         {
             loginTimeout.CancelAfter(LoginTimeout);
@@ -214,6 +219,20 @@ internal sealed class TcpBanchoSession : IDisposable
                         address = proxied ?? address;
                         buffer.RemoveRange(0, consumed);
                         headerRead = true;
+
+                        if (_proxiedLimit is not null && address is not null)
+                        {
+                            var normalized = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+                            if (!LoginIps.IsPrivate(normalized))
+                            {
+                                if (!_proxiedLimit.TryAdd(normalized))
+                                {
+                                    _logger.LogInformation("TCP bancho: refused proxied connection from {Address}: per-address limit reached.", normalized);
+                                    return;
+                                }
+                                countedAddress = normalized;
+                            }
+                        }
                     }
                     if (buffer.Count > MaxLoginBytes)
                         return;
@@ -276,6 +295,12 @@ internal sealed class TcpBanchoSession : IDisposable
             {
             }
             await LogoutAsync(token).ConfigureAwait(false);
+        }
+        }
+        finally
+        {
+            if (countedAddress is not null)
+                _proxiedLimit?.Remove(countedAddress);
         }
     }
 

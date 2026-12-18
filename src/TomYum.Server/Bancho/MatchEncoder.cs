@@ -93,7 +93,7 @@ public static class MatchEncoder
         var seed = r.ReadInt32();
 
         return new MatchCreateArgs(name, password, mapName, mapId, mapMd5,
-            mode, winCondition, teamType, freeMods, mods, seed);
+            mode, winCondition, teamType, freeMods, mods, seed, statuses);
     }
 
     // ---- private ----
@@ -133,4 +133,5 @@ public sealed record MatchCreateArgs(
     string Name, string Password,
     string MapName, int MapId, string MapMd5,
     byte Mode, MatchWinCondition WinCondition, MatchTeamType TeamType,
-    bool FreeMods, uint Mods, int Seed);
+    bool FreeMods, uint Mods, int Seed,
+    byte[]? SlotStatuses = null);

@@ -24,6 +24,12 @@ public static class BanchoEndpoints
 
     private const string OctetStream = "application/octet-stream";
 
+    /// <summary>Maximum request body for unauthenticated bancho login (8 KB).</summary>
+    internal const int MaxLoginBodyBytes = 8 * 1024;
+
+    /// <summary>Maximum request body for an authenticated bancho poll (4 MB).</summary>
+    internal const int MaxPollBodyBytes = 4 * 1024 * 1024;
+
     /// <summary>
     /// Registers the bancho <c>POST /</c> handler and a browser-facing <c>GET /</c> page,
     /// constrained to the bancho subdomains (<c>c</c>/<c>c4</c>/<c>ce</c>/<c>cho</c>) plus
@@ -66,7 +72,9 @@ public static class BanchoEndpoints
             && PlayerRegistry.NodeOfToken(token) is not null)
         {
             // Another node's session (docs/scaling.md): its answer, passed back as it is.
-            var forwardedBody = await ReadBodyAsync(context.Request, cancellationToken).ConfigureAwait(false);
+            var forwardedBody = await ReadBodyBoundedAsync(context.Request, MaxPollBodyBytes, cancellationToken).ConfigureAwait(false);
+            if (forwardedBody is null)
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             if (await forwarder.ForwardAsync(context, token, forwardedBody, cancellationToken).ConfigureAwait(false) is { } answer)
                 return Results.Bytes(answer, OctetStream);
         }
@@ -82,16 +90,27 @@ public static class BanchoEndpoints
         // Read the inbound packet stream, dispatch each packet (handlers may queue packets onto
         // this player or others), then flush this player's queue followed by anything the
         // handlers produced for the originator in-line.
-        var body = await ReadBodyAsync(context.Request, cancellationToken).ConfigureAwait(false);
+        var body = await ReadBodyBoundedAsync(context.Request, MaxPollBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (body is null)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         var response = await BanchoExchange.RunAsync(player, body, dispatcher, registry, channels, matches, services).ConfigureAwait(false);
         return Results.Bytes(response, OctetStream);
     }
 
-    /// <summary>Reads the full request body into a byte array for packet decoding.</summary>
-    private static async Task<byte[]> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <summary>Reads the request body up to <paramref name="maxBytes"/>; returns null if larger.</summary>
+    internal static async Task<byte[]?> ReadBodyBoundedAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
     {
+        if (request.ContentLength is long declared && declared > maxBytes)
+            return null;
         using var buffer = new MemoryStream();
-        await request.Body.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+        var chunk = new byte[Math.Min(16 * 1024, maxBytes)];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+                return null;
+            buffer.Write(chunk, 0, read);
+        }
         return buffer.ToArray();
     }
 
@@ -100,11 +119,16 @@ public static class BanchoEndpoints
         BanchoLoginHandler loginHandler,
         CancellationToken cancellationToken)
     {
+        if (context.Request.ContentLength is long declared && declared > MaxLoginBodyBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
         var clustered = context.RequestServices.GetService<TomYum.Server.Cluster.PlayerAffinity>() is { Enabled: true };
         if (clustered)
             context.Request.EnableBuffering();
-        using var reader = new StreamReader(context.Request.Body, leaveOpen: clustered);
-        var body = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        var rawBytes = await ReadBodyBoundedAsync(context.Request, MaxLoginBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (rawBytes is null)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        var body = System.Text.Encoding.UTF8.GetString(rawBytes);
 
         // With the cluster on (docs/scaling.md): logged in on the player's home node (their session's, if they have one),
         // so what the server and its plugins keep about them is on one node.

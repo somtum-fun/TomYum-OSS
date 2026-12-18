@@ -36,14 +36,25 @@ public sealed class CreateMatchHandler : IClientPacketHandler
         if (context.Matches.GetByUserId(context.Player.UserId) is { } current)
             MatchBroadcast.RemovePlayer(current, context.Player, context.Registry, context.Matches);
 
+        var initialMods = args.FreeMods ? args.Mods & MatchChangeModsHandler.SpeedMods : args.Mods;
         var match = context.Matches.Create(
             context.Player.UserId, args.Name, args.Password,
             args.MapName, args.MapId, args.MapMd5,
             args.Mode, args.WinCondition, args.TeamType,
-            args.FreeMods, args.Mods, args.Seed);
+            args.FreeMods, initialMods, args.Seed);
 
         lock (match.SyncRoot)
         {
+            // Respect the creator's chosen room size by locking any slot they sent as Locked
+            // (never trusting player/ready/playing statuses from the client payload).
+            if (args.SlotStatuses is { Length: 16 } initialStatuses)
+            {
+                for (var i = 1; i < match.Slots.Length; i++)
+                {
+                    if ((SlotStatus)initialStatuses[i] == SlotStatus.Locked)
+                        match.Slots[i].Status = SlotStatus.Locked;
+                }
+            }
             match.Slots[0].Join(context.Player.UserId);
         }
 

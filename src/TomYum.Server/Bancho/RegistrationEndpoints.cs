@@ -26,7 +26,8 @@ public static class RegistrationEndpoints
     {
         ArgumentNullException.ThrowIfNull(app);
         app.MapPost("/users", HandleRegisterAsync)
-            .RequireHost(hosts);
+            .RequireHost(hosts)
+            .RequireRateLimiting(AddressLimits.Registration);
     }
 
     private static async Task<IResult> HandleRegisterAsync(
@@ -127,11 +128,12 @@ public static class RegistrationEndpoints
         return Results.Text("ok", "text/plain");
     }
 
-    /// <summary>Request headers not copied when passing lazer's sign-up on (the body's and the connection's own).</summary>
+    /// <summary>Request headers not copied when passing lazer's sign-up on (connection/proxy headers we set ourselves).</summary>
     private static readonly HashSet<string> SkippedHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Host", "Content-Length", "Content-Type", "Connection", "Keep-Alive", "Transfer-Encoding",
         "Upgrade", "TE", "Trailer", "Proxy-Connection", "Expect",
+        "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "Forwarded",
     };
 
     /// <summary>
@@ -182,6 +184,14 @@ public static class RegistrationEndpoints
         }
 
         forward.Headers.Host = request.Host.Value;
+
+        // Forward only our trusted view of the client IP (never raw client-supplied XFF/CF-Connecting-IP).
+        if (LoginIps.ClientAddress(context) is { Length: > 0 } clientIp)
+        {
+            forward.Headers.TryAddWithoutValidation("X-Real-IP", clientIp);
+            forward.Headers.TryAddWithoutValidation("X-Forwarded-For", clientIp);
+            forward.Headers.TryAddWithoutValidation("CF-Connecting-IP", clientIp);
+        }
 
         // The new account's country: Cloudflare's when the request came through it, else our own lookup of the
         // player's address. A server not behind Cloudflare (dev) otherwise gave every lazer sign-up "XX".

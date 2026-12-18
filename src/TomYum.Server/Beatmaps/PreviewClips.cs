@@ -96,7 +96,10 @@ public static class PreviewClips
         var marker = output.IndexOf("Duration: ", StringComparison.Ordinal);
         if (marker < 0)
             return null;
-        var text = output.Substring(marker + "Duration: ".Length, 11);
+        var start = marker + "Duration: ".Length;
+        if (start + 11 > output.Length)
+            return null;
+        var text = output.Substring(start, 11);
         return TimeSpan.TryParseExact(text, @"hh\:mm\:ss\.ff", CultureInfo.InvariantCulture, out var duration) ? duration.TotalSeconds : null;
     }
 

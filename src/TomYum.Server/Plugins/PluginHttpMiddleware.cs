@@ -90,7 +90,17 @@ public static class PluginHttpMiddleware
         {
             return null;
         }
-        return await tokens.UserIdAsync(context.Request, context.RequestAborted).ConfigureAwait(false) is { } lazer ? lazer : null;
+        if (await tokens.UserIdAsync(context.Request, context.RequestAborted).ConfigureAwait(false) is not { } lazer)
+            return null;
+
+        // Verify the account is still permitted to authenticate (not deleted/banned/locked).
+        if (context.RequestServices?.GetService<TomYum.Domain.Repositories.IUserRepository>() is { } users)
+        {
+            var user = await users.GetByIdAsync(lazer, context.RequestAborted).ConfigureAwait(false);
+            if (user is null || !await TomYum.Server.Bancho.AccountAccess.CanAuthenticateAsync(user, context.RequestServices, context.RequestAborted).ConfigureAwait(false))
+                return null;
+        }
+        return lazer;
     }
 
     private static string? FirstLabel(string host)

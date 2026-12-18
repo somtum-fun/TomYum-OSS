@@ -15,8 +15,10 @@ public sealed class MatchReadyHandler : IClientPacketHandler
 
         lock (match.SyncRoot)
         {
+            if (match.InProgress) return Task.CompletedTask;
             var idx = match.IndexOf(context.Player.UserId);
-            if (idx >= 0) match.Slots[idx].Status = SlotStatus.Ready;
+            if (idx < 0 || match.Slots[idx].Status != SlotStatus.NotReady) return Task.CompletedTask;
+            match.Slots[idx].Status = SlotStatus.Ready;
         }
 
         MatchBroadcast.UpdateMatch(match, context.Registry);

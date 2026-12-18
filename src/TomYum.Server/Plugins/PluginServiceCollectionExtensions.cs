@@ -45,7 +45,9 @@ public static class PluginServiceCollectionExtensions
         services.AddSingleton<ChallengeService>();
         services.AddSingleton<IChallengeService>(sp => sp.GetRequiredService<ChallengeService>());
 
-        services.AddHostedService<PluginHostService>();
+        services.AddSingleton<PluginHostService>();
+        services.AddSingleton<IPluginManager>(sp => sp.GetRequiredService<PluginHostService>());
+        services.AddHostedService(sp => sp.GetRequiredService<PluginHostService>());
         // The plugin API's feed events (docs/plugins.md): the website's tables, and chat.
         services.AddLeaderHostedService<WebsiteFeed>();
         services.AddHostedService(sp => new PluginChatFeed(
