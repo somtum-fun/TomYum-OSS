@@ -28,11 +28,17 @@ public sealed class BanEvasionTests
         Assert.Equal(new ClientHashQuery(null, UninstallA, null, IsWine: true), ClientHashMatch.For("runningunderwine", AdaptersA, UninstallA, DiskA));
         // Wine's usual disk serial gives it away even with a real-looking adapter list.
         Assert.Equal(new ClientHashQuery(null, UninstallA, null, IsWine: true), ClientHashMatch.For("1c.1b.0d", AdaptersA, UninstallA, ClientHashMatch.WineDisk));
+        // Android 11+ / iOS / sandboxed clients where every interface returns an empty MAC ("......").
+        Assert.Equal(new ClientHashQuery(null, UninstallA, DiskA), ClientHashMatch.For("......", "db84f1697c9979a605ca74cedba13bf5", UninstallA, DiskA));
+        Assert.Equal(new ClientHashQuery(null, UninstallA, DiskA), ClientHashMatch.For(new string('.', 80), AdaptersA, UninstallA, DiskA));
     }
 
     [Theory]
     [InlineData(Md5Zero)]                               // a disk without a serial
     [InlineData("d41d8cd98f00b204e9800998ecf8427e")]    // md5("")
+    [InlineData("5058f1af8388633f609cadb75a75dc9d")]    // md5(".")
+    [InlineData("9c6653e1e46054746f465ecda05b9cdb")]    // md5("....")
+    [InlineData("db84f1697c9979a605ca74cedba13bf5")]    // md5("......") — Android 6-interface dot-only list
     [InlineData(ClientHashMatch.WineAdapters)]
     [InlineData(ClientHashMatch.WineDisk)]
     [InlineData("")]

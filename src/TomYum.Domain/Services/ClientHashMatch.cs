@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using TomYum.Domain.Entities;
 using TomYum.Domain.Repositories;
 
@@ -27,14 +29,30 @@ public static class ClientHashMatch
     /// <summary>A hash seen on this many different machines is too common to tell one apart.</summary>
     public const int CommonMachines = 5;
 
-    /// <summary>md5("") and md5("0"): what the client sends when there's nothing to hash.</summary>
-    private static readonly HashSet<string> Meaningless = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>Maximum interface count precomputed for dot-only adapter lists (Android/iOS/sandboxed MAC hiding).</summary>
+    private const int MaxEmptyAdapterDots = 64;
+
+    /// <summary>md5(""), md5("0"), Wine placeholders, and dot-only adapter lists when the OS hides MAC addresses.</summary>
+    private static readonly HashSet<string> Meaningless = BuildMeaningless();
+
+    private static HashSet<string> BuildMeaningless()
     {
-        "d41d8cd98f00b204e9800998ecf8427e",
-        "cfcd208495d565ef66e7dff9f98764da",
-        WineAdapters,
-        WineDisk,
-    };
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "d41d8cd98f00b204e9800998ecf8427e",
+            "cfcd208495d565ef66e7dff9f98764da",
+            WineAdapters,
+            WineDisk,
+        };
+        for (var dots = 1; dots <= MaxEmptyAdapterDots; dots++)
+        {
+#pragma warning disable CA5351 // osu! client hashes use MD5 on the wire
+            var hash = Convert.ToHexStringLower(MD5.HashData(Encoding.ASCII.GetBytes(new string('.', dots))));
+#pragma warning restore CA5351
+            set.Add(hash);
+        }
+        return set;
+    }
 
     /// <summary>The query that finds other accounts on the same machine.</summary>
     public static ClientHashQuery For(string adaptersStr, string adaptersMd5, string uninstallMd5, string diskSignatureMd5)
@@ -42,7 +60,10 @@ public static class ClientHashMatch
         var uninstall = Usable(uninstallMd5);
         if (IsWine(adaptersStr, adaptersMd5, diskSignatureMd5))
             return new ClientHashQuery(null, uninstall, null, IsWine: true);
-        return new ClientHashQuery(Usable(adaptersMd5), uninstall, Usable(diskSignatureMd5));
+        var adapters = !string.IsNullOrEmpty(adaptersStr) && adaptersStr.AsSpan().Trim('.').IsEmpty
+            ? null
+            : Usable(adaptersMd5);
+        return new ClientHashQuery(adapters, uninstall, Usable(diskSignatureMd5));
     }
 
     /// <summary>Whether a login (or a stored combination, with an empty adapter list) came from Wine.</summary>

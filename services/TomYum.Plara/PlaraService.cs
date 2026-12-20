@@ -9,6 +9,7 @@ using Newtonsoft.Json;
 using osu.Framework.Audio.Track;
 using osu.Framework.Graphics.Textures;
 using osu.Game.Beatmaps;
+using osu.Game.Database;
 using osu.Game.IO;
 using osu.Game.Online.API;
 using osu.Game.Rulesets;
@@ -27,14 +28,14 @@ public sealed record PlaraOptions(string RulesetDirectory, string OsuDirectory);
 /// <summary>A custom ruleset's pinned release: the DLL TumThai downloads, which scores must have been played on.</summary>
 public record RulesetRef(string Assembly, string DownloadUrl, string Sha256);
 
-/// <summary>A map in a ruleset, with mods (lazer's JSON: [{acronym, settings}]).</summary>
-public sealed record StarsRequest(string Assembly, string DownloadUrl, string Sha256, int BeatmapId, JsonElement? Mods)
+/// <summary>A map in a ruleset, with mods (lazer's JSON: [{acronym, settings}]). Checksum: the map's .osu MD5 the play was on.</summary>
+public sealed record StarsRequest(string Assembly, string DownloadUrl, string Sha256, int BeatmapId, JsonElement? Mods, string? Checksum = null)
     : RulesetRef(Assembly, DownloadUrl, Sha256);
 
 /// <summary>A play: the score's own numbers, as osu-web stores them (statistics and maximum_statistics by result name).</summary>
 public sealed record PpRequest(
     string Assembly, string DownloadUrl, string Sha256, int BeatmapId, JsonElement? Mods,
-    Dictionary<string, int>? Statistics, Dictionary<string, int>? MaximumStatistics, double Accuracy, bool Passed)
+    Dictionary<string, int>? Statistics, Dictionary<string, int>? MaximumStatistics, double Accuracy, bool Passed, string? Checksum = null)
     : RulesetRef(Assembly, DownloadUrl, Sha256);
 
 /// <param name="Pp">Null when the play gives none (failed, a mod without pp, judgements that don't fit the map, an error).</param>
@@ -47,7 +48,7 @@ public sealed record PpResponse(double? Pp, double? Stars, int Version, string? 
 public sealed record StarsResponse(double? Stars, int Version, string? Reason = null);
 
 /// <summary>What a pass would be worth (the website's pp calculator): a map, mods, misses, and some accuracies.</summary>
-public sealed record PpCalcRequest(string Assembly, string DownloadUrl, string Sha256, int BeatmapId, JsonElement? Mods, double[]? Accuracies, int Misses)
+public sealed record PpCalcRequest(string Assembly, string DownloadUrl, string Sha256, int BeatmapId, JsonElement? Mods, double[]? Accuracies, int Misses, string? Checksum = null)
     : RulesetRef(Assembly, DownloadUrl, Sha256);
 
 /// <param name="Accuracy">The accuracy, at most what the misses leave.</param>
@@ -85,6 +86,17 @@ public sealed class PlaraService : IDisposable
     private readonly ConcurrentDictionary<string, string> _loadedAssemblies = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _loading = new(1, 1);
 
+    static PlaraService()
+    {
+        // Rulesets built against a newer lazer tag (e.g. osu!space 2026.1210.0 -> osu.Game 2026.1204.0) bind to our
+        // loaded osu.Game / osu.Framework assemblies by name, just like TumThai's RulesetStore and tomyum-spectator.
+        _ = typeof(osu.Framework.Game).Assembly;
+        _ = typeof(Ruleset).Assembly;
+        _ = typeof(osu.Game.Rulesets.Osu.OsuRuleset).Assembly;
+        AssemblyLoadContext.Default.Resolving += (_, name) =>
+            AssemblyLoadContext.Default.Assemblies.FirstOrDefault(a => a.GetName().Name == name.Name);
+    }
+
     public PlaraService(PlaraOptions options, IHttpClientFactory http, IMemoryCache cache, IHostApplicationLifetime lifetime, ILogger<PlaraService> log)
     {
         _options = options;
@@ -105,7 +117,7 @@ public sealed class PlaraService : IDisposable
         {
             var ruleset = await RulesetAsync(request, cancellationToken).ConfigureAwait(false);
             var apiMods = ParseMods(request.Mods);
-            var rated = await RateAsync(ruleset, request.Sha256, request.BeatmapId, apiMods, cancellationToken).ConfigureAwait(false);
+            var rated = await RateAsync(ruleset, request.Sha256, request.BeatmapId, request.Checksum, apiMods, cancellationToken).ConfigureAwait(false);
             return new StarsResponse(rated.Stars, PlaraProfiles.VERSION);
         }
         catch (PlaraException ex)
@@ -123,7 +135,7 @@ public sealed class PlaraService : IDisposable
             var profile = PlaraCalculators.ProfileFor(ruleset)
                 ?? throw new PlaraException($"Pla-ra has no profile for {ruleset.GetType().Assembly.GetName().Name}.");
             var apiMods = ParseMods(request.Mods);
-            var rated = await RateAsync(ruleset, request.Sha256, request.BeatmapId, apiMods, cancellationToken).ConfigureAwait(false);
+            var rated = await RateAsync(ruleset, request.Sha256, request.BeatmapId, request.Checksum, apiMods, cancellationToken).ConfigureAwait(false);
 
             if (!request.Passed)
                 return new PpResponse(null, rated.Stars, PlaraProfiles.VERSION, "The play didn't pass.");
@@ -133,13 +145,14 @@ public sealed class PlaraService : IDisposable
             var statistics = Judgements(request.Statistics);
             var maximum = Judgements(request.MaximumStatistics);
             // The play's judgements must add up to the map's notes, as the ruleset converts it with the play's mods:
-            // made-up statistics (a scripted submit) don't get pp.
+            // made-up statistics (a scripted submit) don't get pp. A pass judged every note, so none may be left out
+            // (leaving the misses out would dodge their penalty).
             int claimed = PlaraPerformanceCalculator.BasicCount(maximum);
             int judged = PlaraPerformanceCalculator.BasicCount(statistics);
-            if (claimed != rated.Objects || judged > claimed)
+            if (claimed != rated.Objects || judged != claimed)
                 return new PpResponse(null, rated.Stars, PlaraProfiles.VERSION, $"The play's judgements ({judged} of {claimed}) don't fit the map ({rated.Objects} notes).");
 
-            double? pp = PlaraPerformanceCalculator.Calculate(profile, rated.Stars, rated.Objects, request.Accuracy,
+            double? pp = PlaraPerformanceCalculator.Calculate(profile, rated.Stars, rated.Objects, PlayAccuracy(ruleset, request.Accuracy, statistics, maximum),
                 statistics.GetValueOrDefault(HitResult.Miss), apiMods.Select(m => m.Acronym));
 
             return pp is { } value
@@ -164,7 +177,7 @@ public sealed class PlaraService : IDisposable
             if (profile.GivesPp)
                 givingPp = profile.ModMultipliers;
             var apiMods = ParseMods(request.Mods);
-            var rated = await RateAsync(ruleset, request.Sha256, request.BeatmapId, apiMods, cancellationToken).ConfigureAwait(false);
+            var rated = await RateAsync(ruleset, request.Sha256, request.BeatmapId, request.Checksum, apiMods, cancellationToken).ConfigureAwait(false);
 
             // A miss can't be hit, so the misses cap the accuracy (as a share of the notes, which is what most rulesets'
             // accuracy comes close to). Each accuracy once, at most 10.
@@ -194,14 +207,33 @@ public sealed class PlaraService : IDisposable
         }
     }
 
-    /// <summary>The map's stars and judged notes in the ruleset with the mods (kept a day: a pinned DLL never changes).</summary>
-    private async Task<(double Stars, int Objects)> RateAsync(Ruleset ruleset, string sha256, int beatmapId, List<APIMod> apiMods, CancellationToken cancellationToken)
+    /// <summary>
+    /// The play's accuracy for pp: the client's, but never more than the ruleset's own ScoreProcessor makes of the
+    /// judgements (osu-web doesn't check a custom ruleset's accuracy, so a made-up one can't add pp).
+    /// </summary>
+    private double PlayAccuracy(Ruleset ruleset, double claimed, Dictionary<HitResult, int> statistics, Dictionary<HitResult, int> maximum)
     {
-        string key = $"stars:{sha256}:{beatmapId}:{string.Join(',', apiMods.Select(m => JsonConvert.SerializeObject(m)))}";
+        try
+        {
+            double computed = StandardisedScoreMigrationTools.ComputeAccuracy(statistics, maximum, ruleset.CreateScoreProcessor());
+            return double.IsFinite(computed) ? Math.Min(claimed, computed) : claimed;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Pla-ra: {Ruleset}'s score processor couldn't work out an accuracy; using the play's.", ruleset.ShortName);
+            return claimed;
+        }
+    }
+
+    /// <summary>The map's stars and judged notes in the ruleset with the mods (kept a day: a pinned DLL never changes).</summary>
+    private async Task<(double Stars, int Objects)> RateAsync(Ruleset ruleset, string sha256, int beatmapId, string? checksum, List<APIMod> apiMods, CancellationToken cancellationToken)
+    {
+        checksum = NormalizeChecksum(checksum);
+        string key = $"stars:{sha256}:{beatmapId}:{checksum}:{string.Join(',', apiMods.Select(m => JsonConvert.SerializeObject(m)))}";
         if (_cache.TryGetValue(key, out (double, int) known))
             return known;
 
-        byte[] osu = await OsuFileAsync(beatmapId, cancellationToken).ConfigureAwait(false);
+        byte[] osu = await OsuFileAsync(beatmapId, checksum, cancellationToken).ConfigureAwait(false);
         Mod[] mods = apiMods.Select(m => m.ToMod(ruleset)).ToArray();
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -300,14 +332,17 @@ public sealed class PlaraService : IDisposable
         }
     }
 
-    /// <summary>The map's .osu: from the cache TomYum's server shares, or osu.ppy.sh (then cached).</summary>
-    private async Task<byte[]> OsuFileAsync(int beatmapId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The map's .osu: from the cache TomYum's server shares, or osu.ppy.sh (then cached). With a checksum (the .osu MD5
+    /// the play was on), a cached file that isn't it is fetched again, and a file that still isn't it is refused.
+    /// </summary>
+    private async Task<byte[]> OsuFileAsync(int beatmapId, string? checksum, CancellationToken cancellationToken)
     {
         string path = Path.Combine(_options.OsuDirectory, beatmapId.ToString(CultureInfo.InvariantCulture) + ".osu");
         if (File.Exists(path))
         {
             byte[] cached = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
-            if (cached.Length > 0)
+            if (cached.Length > 0 && (checksum == null || Md5Matches(cached, checksum)))
                 return cached;
         }
 
@@ -325,6 +360,8 @@ public sealed class PlaraService : IDisposable
         }
         if (bytes.Length == 0)
             throw new PlaraException($"Beatmap {beatmapId} has no .osu.");
+        if (checksum != null && !Md5Matches(bytes, checksum))
+            throw new PlaraException($"Beatmap {beatmapId}'s .osu isn't the version the play was on (MD5 {checksum}).", retry: true);
 
         string temporary = path + ".tmp" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
         await File.WriteAllBytesAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
@@ -355,6 +392,16 @@ public sealed class PlaraService : IDisposable
 
     private static bool HashMatches(byte[] bytes, string sha256) =>
         Convert.ToHexString(SHA256.HashData(bytes)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
+
+    // MD5 is osu!'s own .osu checksum (beatmap_hash): an identity check against it, not security.
+#pragma warning disable CA5351
+    private static bool Md5Matches(byte[] bytes, string md5) =>
+        Convert.ToHexString(MD5.HashData(bytes)).Equals(md5, StringComparison.OrdinalIgnoreCase);
+#pragma warning restore CA5351
+
+    /// <summary>A .osu MD5 (32 hex digits, lower case), or null when there's none or it isn't one.</summary>
+    private static string? NormalizeChecksum(string? checksum) =>
+        checksum is { Length: 32 } && checksum.All(Uri.IsHexDigit) ? checksum.ToLowerInvariant() : null;
 
     private static List<APIMod> ParseMods(JsonElement? mods) =>
         mods is { ValueKind: JsonValueKind.Array } array

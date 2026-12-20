@@ -290,6 +290,17 @@ public sealed class CustomBeatmapTests : OsuWebDatabaseTest, IDisposable
             Context(Invariant($"s={set.SetId + 5}")), new NoHttp(), options, catalog, new PlayerRegistry(), NoServices, CancellationToken.None));
         Assert.Equal(string.Empty, missing.ResponseContent);
 
+        // Imported official sets (< CustomIdFloor) also resolve from local DB in osu-search-set.php when the mirror is down/429.
+        var importedBySet = Assert.IsType<ContentHttpResult>(await DirectEndpoints.HandleSearchSetAsync(
+            Context("s=4240"), new NoHttp(), options, catalog, new PlayerRegistry(), NoServices, CancellationToken.None));
+        Assert.StartsWith("4240.osz|Imported|Tune|Someone|1|", importedBySet.ResponseContent, StringComparison.Ordinal);
+        var importedByMap = Assert.IsType<ContentHttpResult>(await DirectEndpoints.HandleSearchSetAsync(
+            Context("b=4242"), new NoHttp(), options, catalog, new PlayerRegistry(), NoServices, CancellationToken.None));
+        Assert.Equal(importedBySet.ResponseContent, importedByMap.ResponseContent);
+        var importedByMd5 = Assert.IsType<ContentHttpResult>(await DirectEndpoints.HandleSearchSetAsync(
+            Context("c=" + new string('4', 32)), new NoHttp(), options, catalog, new PlayerRegistry(), NoServices, CancellationToken.None));
+        Assert.Equal(importedBySet.ResponseContent, importedByMd5.ResponseContent);
+
         // Listed first even when the mirror is down.
         var search = Assert.IsType<ContentHttpResult>(await DirectEndpoints.HandleSearchAsync(
             Context("q=Song&r=4&m=-1&p=0"), new NoHttp(), options, catalog, new PlayerRegistry(), CancellationToken.None));

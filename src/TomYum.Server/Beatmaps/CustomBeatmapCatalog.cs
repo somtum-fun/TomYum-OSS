@@ -228,7 +228,11 @@ public sealed class CustomBeatmapCatalog : IDisposable
     }
 
     /// <summary>The custom set with id <paramref name="setId"/>, or of beatmap <paramref name="beatmapId"/>, or of the map with checksum <paramref name="md5"/>.</summary>
-    public async Task<CustomSet?> FindAsync(int? setId, int? beatmapId, string? md5, CancellationToken cancellationToken = default)
+    public Task<CustomSet?> FindAsync(int? setId, int? beatmapId, string? md5, CancellationToken cancellationToken = default) =>
+        FindAsync(setId, beatmapId, md5, includeImported: false, cancellationToken);
+
+    /// <summary>The set with id <paramref name="setId"/>, or of beatmap <paramref name="beatmapId"/>, or of the map with checksum <paramref name="md5"/>.</summary>
+    public async Task<CustomSet?> FindAsync(int? setId, int? beatmapId, string? md5, bool includeImported, CancellationToken cancellationToken = default)
     {
         await using var scope = _scopes.CreateAsyncScope();
         if (scope.ServiceProvider.GetService<TomYumDbContext>() is not { } db)
@@ -243,7 +247,7 @@ public sealed class CustomBeatmapCatalog : IDisposable
                 .FirstOrDefaultAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
-        if (set is not { } found || found < Beatmap.CustomIdFloor)
+        if (set is not { } found || found <= 0 || (!includeImported && found < Beatmap.CustomIdFloor))
             return null;
 
         var maps = await db.Beatmaps.AsNoTracking().Where(b => b.SetId == found).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -287,7 +291,7 @@ public sealed class CustomBeatmapCatalog : IDisposable
         return (file.GetDouble("Difficulty", "CircleSize") ?? 0, od, file.GetDouble("Difficulty", "ApproachRate") ?? od, file.GetDouble("Difficulty", "HPDrainRate") ?? 0);
     }
 
-    private static CustomSet ToSet(List<Beatmap> maps)
+    internal static CustomSet ToSet(IReadOnlyList<Beatmap> maps)
     {
         // The set shows its best status, like the website does.
         var status = maps.Select(b => b.Status).OrderByDescending(Rank).First();

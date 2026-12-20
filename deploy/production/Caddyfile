@@ -211,9 +211,12 @@ http://osu.{$DOMAIN} {
 	}
 
 	# /beatmap-submission: lazer's beatmap submission (its default, under the API URL).
-	# /ss: stable's uploaded screenshots; /difficulty-rating: stable's star ratings with mods;
-	# /release: old clients' update checks; /rating: old clients' beatmap ratings (docs/old-clients.md).
-	@tomyum path /web/* /d/* /beatmap-submission/* /ss/* /difficulty-rating /release/* /rating/*
+	# /ss: stable's uploaded screenshots (/ss/<file>; lazer's, /ss/<id>/<hash>, are the website's); /difficulty-rating: stable's
+	# star ratings with mods; /release: old clients' update checks; /rating: old clients' beatmap ratings (docs/old-clients.md).
+	@tomyum {
+		path /web/* /d/* /beatmap-submission/* /ss/* /difficulty-rating /release/* /rating/*
+		not path_regexp ^/ss/[^/]+/[^/]*
+	}
 	handle @tomyum {
 		import tomyum
 	}

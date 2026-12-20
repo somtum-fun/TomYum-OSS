@@ -23,13 +23,14 @@ public enum PlaraStarSource
 /// </summary>
 public sealed class PlaraProfile
 {
-    public PlaraProfile(string assembly, PlaraStarSource source, double scale, IReadOnlyDictionary<string, double> modMultipliers, bool givesPp = true)
+    public PlaraProfile(string assembly, PlaraStarSource source, double scale, IReadOnlyDictionary<string, double> modMultipliers, bool givesPp = true, bool dodging = false)
     {
         Assembly = assembly;
         Source = source;
         Scale = scale;
         ModMultipliers = modMultipliers;
         GivesPp = givesPp;
+        Dodging = dodging;
     }
 
     /// <summary>The ruleset DLL's assembly name (osu.Game.Rulesets.Sentakki): how both the server and the game find it.</summary>
@@ -45,6 +46,12 @@ public sealed class PlaraProfile
 
     /// <summary>False for a ruleset that isn't really a game (sandbox): stars only, no pp.</summary>
     public bool GivesPp { get; }
+
+    /// <summary>
+    /// A bullet-dodging ruleset (bosu, touhosu): every bullet is a judged note and a miss is a hit taken, so a miss is
+    /// counted on its own (not as a share of thousands of bullets) and the bullets don't make the length bonus.
+    /// </summary>
+    public bool Dodging { get; }
 }
 
 /// <summary>Every ruleset Pla-ra knows. Scales are from calibration against 150 ranked osu! maps (2026-11-18).</summary>
@@ -54,7 +61,7 @@ public static class PlaraProfiles
     /// The version of Pla-ra's stars and pp: change it with any change to the numbers here or in the calculators, and
     /// recalculate every custom ruleset's scores (osu-web: php artisan tomyum:plara-recalculate).
     /// </summary>
-    public const int VERSION = 1;
+    public const int VERSION = 2;
 
     private const double easy = 0.5;
     private const double lenient = 0.8;
@@ -70,7 +77,7 @@ public static class PlaraProfiles
     static PlaraProfiles()
     {
         add("osu.Game.Rulesets.Sentakki", PlaraStarSource.Plara, 0.105,
-            ok: new[] { "HR", "SD", "PF", "C", "AC", "EX", "CL", "MR", "TD" },
+            ok: new[] { "NF", "HR", "SD", "PF", "C", "AC", "EX", "CL", "MR", "TD" },
             multiplied: new Dictionary<string, double> { ["HD"] = hidden });
         add("osu.Game.Rulesets.Tau", PlaraStarSource.Own, 1,
             ok: new[] { "NF", "HR", "SD", "PF", "ST", "IS", "RX", "AP" },
@@ -98,10 +105,16 @@ public static class PlaraProfiles
             multiplied: new Dictionary<string, double> { ["EZ"] = easy });
         add("osu.Game.Rulesets.Bosu", PlaraStarSource.Plara, 0.071,
             ok: new[] { "NF", "SD" },
-            multiplied: new Dictionary<string, double> { ["EZ"] = easy, ["HD"] = hidden });
+            multiplied: new Dictionary<string, double> { ["EZ"] = easy, ["HD"] = hidden }, dodging: true);
         add("osu.Game.Rulesets.Touhosu", PlaraStarSource.Plara, 0.071,
             ok: new[] { "NF", "SD", "DM", "NR" },
+            multiplied: new Dictionary<string, double> { ["EZ"] = easy, ["HD"] = hidden }, dodging: true);
+        add("osu.Game.Rulesets.Keybosu", PlaraStarSource.Plara, 0.173,
+            ok: new[] { "NF", "HR", "SD", "PF", "OG", "MR" },
             multiplied: new Dictionary<string, double> { ["EZ"] = easy, ["HD"] = hidden });
+        add("osu.Game.Rulesets.Space", PlaraStarSource.Own, 1,
+            ok: new[] { "NF", "PF", "AC", "NS" },
+            multiplied: new Dictionary<string, double>());
         add("osu.Game.Rulesets.Sandbox", PlaraStarSource.Plara, 0.123, ok: Array.Empty<string>(), multiplied: new Dictionary<string, double>(), givesPp: false);
     }
 
@@ -112,7 +125,7 @@ public static class PlaraProfiles
     public static PlaraProfile? Find(string? assembly) =>
         assembly != null && byAssembly.TryGetValue(assembly, out var profile) ? profile : null;
 
-    private static void add(string assembly, PlaraStarSource source, double scale, string[] ok, Dictionary<string, double> multiplied, bool givesPp = true)
+    private static void add(string assembly, PlaraStarSource source, double scale, string[] ok, Dictionary<string, double> multiplied, bool givesPp = true, bool dodging = false)
     {
         var mods = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (string acronym in rates)
@@ -122,6 +135,6 @@ public static class PlaraProfiles
         foreach (var pair in multiplied)
             mods[pair.Key] = pair.Value;
 
-        byAssembly[assembly] = new PlaraProfile(assembly, source, scale, mods, givesPp);
+        byAssembly[assembly] = new PlaraProfile(assembly, source, scale, mods, givesPp, dodging);
     }
 }

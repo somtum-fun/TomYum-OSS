@@ -141,7 +141,7 @@ public static partial class DirectEndpoints
         CancellationToken cancellationToken)
     {
         var cfg = opts.Value;
-        var withoutMania = HasNoMania(context.Request, players);
+        var withoutMania = HasNoMania(context.Request, players, await ElsewhereAsync(context.Request, players, cancellationToken).ConfigureAwait(false));
 
         // Query params the osu! client sends:
         //   r = status filter (0=ranked, 2=pending, 3=qualified, 4=all, 5=graveyard, 7=ranked (played), 8=loved)
@@ -275,50 +275,69 @@ public static partial class DirectEndpoints
     {
         var cfg = opts.Value;
         // A build without osu!mania can't play a mania-only set: for it, there's no such set.
-        var withoutMania = HasNoMania(context.Request, players);
+        var withoutMania = HasNoMania(context.Request, players, await ElsewhereAsync(context.Request, players, cancellationToken).ConfigureAwait(false));
 
         // Client sends exactly one of: s=<setId>, b=<mapId>, c=<md5>
         var setIdStr  = context.Request.Query["s"].ToString();
         var mapIdStr  = context.Request.Query["b"].ToString();
         var checksum  = context.Request.Query["c"].ToString();
 
-        // This server's own sets: by id, or by checksum when the mirror wouldn't know it.
-        int? customSet = int.TryParse(setIdStr, CultureInfo.InvariantCulture, out var s) && s >= Beatmap.CustomIdFloor ? s : null;
-        int? customMap = int.TryParse(mapIdStr, CultureInfo.InvariantCulture, out var b) && b >= Beatmap.CustomIdFloor ? b : null;
-        var byChecksum = setIdStr.Length == 0 && mapIdStr.Length == 0 && checksum.Length == 32 ? checksum : null;
-        if (customSet is not null || customMap is not null || byChecksum is not null)
+        // Local DB first (both custom sets and already-imported official sets, matching osu-search.php) so
+        // osu!direct popups, chat /np and osu://b/ links work immediately without failing on mirror 429s.
+        int? parsedSet = int.TryParse(setIdStr, CultureInfo.InvariantCulture, out var s) && s > 0 ? s : null;
+        int? parsedMap = int.TryParse(mapIdStr, CultureInfo.InvariantCulture, out var b) && b > 0 ? b : null;
+        var parsedMd5 = setIdStr.Length == 0 && mapIdStr.Length == 0 && BeatmapService.IsMd5(checksum)
+            ? checksum.ToLowerInvariant()
+            : null;
+        if (parsedSet is not null || parsedMap is not null || parsedMd5 is not null)
         {
-            if (await custom.FindAsync(customSet, customMap, byChecksum, cancellationToken).ConfigureAwait(false) is { } local)
+            if (await custom.FindAsync(parsedSet, parsedMap, parsedMd5, includeImported: true, cancellationToken).ConfigureAwait(false) is { } local)
             {
-                return withoutMania && IsManiaOnly(local.Maps.Select(b => b.Mode))
+                return withoutMania && IsManiaOnly(local.Maps.Select(m => m.Mode))
                     ? Results.Text(string.Empty, "text/plain")
                     : Results.Text(custom.ToDirectLine(local, withDifficulties: false), "text/plain");
             }
-            if (byChecksum is null)
+            if (parsedSet >= Beatmap.CustomIdFloor || parsedMap >= Beatmap.CustomIdFloor)
                 return Results.Text(string.Empty, "text/plain");
         }
 
-        // The set's id: given, or found from the difficulty (an osu!direct link to one, osu://b/...) or its
-        // checksum, in this server's maps first, then on the mirror. (The mirror's old "?type=b" and
-        // "?type=c" on its set lookup are gone: it answers 404 for a difficulty id, and for a checksum
-        // some other set.)
-        int? setId = int.TryParse(setIdStr, CultureInfo.InvariantCulture, out var givenSet) ? givenSet : null;
+        // Not in local DB yet: resolve through IOsuApiClient (MirrorFirstOsuApiClient — paced lookup mirrors
+        // in BeatmapMirrorPool with osu! API fallback), then DirectOptions.MirrorBaseUrl as last resort.
+        var osuApi = services.GetService<IOsuApiClient>();
+        int? setId = parsedSet;
         if (setId is null)
         {
             var repository = services.GetService<IBeatmapRepository>();
-            if (int.TryParse(mapIdStr, CultureInfo.InvariantCulture, out var mapId))
+            if (parsedMap is { } mapId)
             {
                 setId = (repository is null ? null : await repository.GetByIdAsync(mapId, cancellationToken).ConfigureAwait(false))?.SetId
+                    ?? (osuApi is null ? null : (await osuApi.GetByIdAsync(mapId, cancellationToken).ConfigureAwait(false))?.SetId)
                     ?? await MirrorParentSetAsync(factory, cfg.MirrorBaseUrl + string.Format(CultureInfo.InvariantCulture, cfg.BeatmapPath, mapId), cancellationToken).ConfigureAwait(false);
             }
             else if (BeatmapService.IsMd5(checksum))
             {
-                setId = (repository is null ? null : await repository.GetByMd5Async(checksum, cancellationToken).ConfigureAwait(false))?.SetId
-                    ?? await MirrorParentSetAsync(factory, cfg.MirrorBaseUrl + string.Format(CultureInfo.InvariantCulture, cfg.ChecksumPath, checksum.ToLowerInvariant()), cancellationToken).ConfigureAwait(false);
+                var lowerChecksum = checksum.ToLowerInvariant();
+                setId = (repository is null ? null : await repository.GetByMd5Async(lowerChecksum, cancellationToken).ConfigureAwait(false))?.SetId
+                    ?? (osuApi is null ? null : (await osuApi.GetByMd5Async(lowerChecksum, cancellationToken).ConfigureAwait(false))?.SetId)
+                    ?? await MirrorParentSetAsync(factory, cfg.MirrorBaseUrl + string.Format(CultureInfo.InvariantCulture, cfg.ChecksumPath, lowerChecksum), cancellationToken).ConfigureAwait(false);
             }
         }
         if (setId is not { } foundSet || foundSet <= 0)
             return Results.Text(string.Empty, "text/plain");
+
+        if (osuApi is not null)
+        {
+            var apiMaps = await osuApi.GetSetAsync(foundSet, cancellationToken).ConfigureAwait(false);
+            if (apiMaps.Count > 0)
+            {
+                if (withoutMania && IsManiaOnly(apiMaps.Select(m => m.Mode)))
+                    return Results.Text(string.Empty, "text/plain");
+                var resolvedSet = CustomBeatmapCatalog.ToSet(apiMaps);
+                if ((await custom.FrozenStatusesAsync([resolvedSet.SetId], cancellationToken).ConfigureAwait(false)).TryGetValue(resolvedSet.SetId, out var frozenStatus))
+                    resolvedSet = resolvedSet with { Status = frozenStatus };
+                return Results.Text(custom.ToDirectLine(resolvedSet, withDifficulties: false), "text/plain");
+            }
+        }
         var mirrorUrl = cfg.MirrorBaseUrl + string.Format(CultureInfo.InvariantCulture, cfg.SetPath, foundSet);
 
         JsonElement set;
@@ -412,26 +431,45 @@ public static partial class DirectEndpoints
         var legacyByUser = false;
         if (!CameOverPlainHttp(context.Request) && context.Request.Query["u"].ToString() is { Length: > 0 } username)
         {
-            var found = players.GetByUsername(username);
+            var found = await players.FindByUsernameAsync(username, cancellationToken).ConfigureAwait(false);
             // Only proxy HTTPS-to-legacy via ?u= when the caller matches the online legacy player's IP
             // (so unauthenticated third parties can't use ?u=<online_legacy_user> as a free bandwidth proxy).
             legacyByUser = found is { Build.IsLegacy: true }
-                && (string.IsNullOrEmpty(found.ClientAddress)
-                    || string.Equals(found.ClientAddress, callerIp, StringComparison.Ordinal));
+                && (found.Local is null || string.IsNullOrEmpty(found.Local.ClientAddress)
+                    || string.Equals(found.Local.ClientAddress, callerIp, StringComparison.Ordinal));
         }
         if (result is not RedirectHttpResult redirect || !(CameOverPlainHttp(context.Request) || legacyByUser))
         {
             return result;
         }
 
+        var candidateMirrors = mirrors.DownloadMirrors;
+        var candidateUrls = candidateMirrors.Count > 0
+            ? candidateMirrors.Select(m => DownloadUrlFor(id, context.Request, opts.Value, noVideo, m)).ToList()
+            : [redirect.Url];
+
         var http = factory.CreateClient(DownloadHttpClientName);
-        var upstream = await http.GetAsync(redirect.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        if (!upstream.IsSuccessStatusCode)
+        HttpResponseMessage? upstream = null;
+        int lastStatus = StatusCodes.Status503ServiceUnavailable;
+        foreach (var candidateUrl in candidateUrls)
         {
-            var status = (int)upstream.StatusCode;
-            upstream.Dispose();
-            return Results.StatusCode(status);
+            using var req = new HttpRequestMessage(HttpMethod.Get, candidateUrl);
+            // Tell a beatmap cache not to 302-redirect this server-side proxy back to an upstream URL that
+            // just rate-limited the server's own IP; try the cache's secondary upstreams or our next mirror instead.
+            req.Headers.TryAddWithoutValidation("X-No-Fallback", "1");
+            var attempt = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (attempt.IsSuccessStatusCode)
+            {
+                upstream = attempt;
+                break;
+            }
+            lastStatus = (int)attempt.StatusCode;
+            attempt.Dispose();
+            if (lastStatus == StatusCodes.Status404NotFound && candidateUrls.Count == 1)
+                break;
         }
+        if (upstream is null)
+            return Results.StatusCode(lastStatus);
 
         context.Response.RegisterForDispose(upstream);
         context.Response.ContentLength = upstream.Content.Headers.ContentLength; // the client's progress bar
@@ -465,17 +503,21 @@ public static partial class DirectEndpoints
                 : Results.NotFound();
         }
 
-        var cfg = opts.Value;
+        var url = DownloadUrlFor(setId, request, opts.Value, noVideo, mirror);
+        return Results.Redirect(url, permanent: false);
+    }
+
+    internal static string DownloadUrlFor(int setId, HttpRequest request, DirectOptions cfg, bool noVideo, BeatmapMirrorPool.Mirror? mirror)
+    {
         // Pass through ?novideo if the client sent it; osu-web (as a download mirror) sends nv=1.
         var withoutVideo = noVideo || request.Query.ContainsKey("novideo") || request.Query["nv"] == "1" ? "?novideo" : string.Empty;
         // The admin panel's download mirror when it set one ({id} the set), else this server's Direct:* settings.
-        var url = mirror is not null
+        return mirror is not null
             ? new Uri(mirror.BaseUri, mirror.DownloadPath.TrimStart('/').Replace("{id}", setId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)).AbsoluteUri
               + withoutVideo
             : cfg.MirrorBaseUrl
               + string.Format(CultureInfo.InvariantCulture, cfg.DownloadPath, setId)
               + withoutVideo;
-        return Results.Redirect(url, permanent: false);
     }
 
     // ── b.{domain} catch-all ──────────────────────────────────────────────────────────────
@@ -592,21 +634,33 @@ public static partial class DirectEndpoints
     /// The build asking, as far as osu!direct can tell: the online player named by <c>u</c> (sent from
     /// b1652 on), else the version the request carries (<c>v</c>). Null when neither says.
     /// </summary>
-    internal static ClientBuild? ClientOf(HttpRequest request, PlayerRegistry players)
+    internal static ClientBuild? ClientOf(HttpRequest request, PlayerRegistry players, ClientBuild? elsewhere = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(players);
         if (request.Query["u"].ToString() is { Length: > 0 } username && players.GetByUsername(username) is { } player)
             return player.Build;
+        if (elsewhere is not null)
+            return elsewhere;
         return request.Query["v"].ToString() is { Length: > 0 } version ? ClientBuild.Parse(version) : null;
+    }
+
+    /// <summary>The build of the player in <c>u</c> when they're online on another of the cluster's nodes (docs/scaling.md).</summary>
+    internal static async Task<ClientBuild?> ElsewhereAsync(HttpRequest request, PlayerRegistry players, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(players);
+        if (request.Query["u"].ToString() is not { Length: > 0 } username || players.GetByUsername(username) is not null)
+            return null;
+        return (await players.FindByUsernameAsync(username, cancellationToken).ConfigureAwait(false))?.Build;
     }
 
     /// <summary>
     /// Whether the build asking has no osu!mania (numbered builds and those before b20121003). Builds
     /// before b1652 send no player at all; such a request over plain HTTP is one of them.
     /// </summary>
-    internal static bool HasNoMania(HttpRequest request, PlayerRegistry players) =>
-        ClientOf(request, players) is { } build
+    internal static bool HasNoMania(HttpRequest request, PlayerRegistry players, ClientBuild? elsewhere = null) =>
+        ClientOf(request, players, elsewhere) is { } build
             ? !build.HasMania
             : !request.Query.ContainsKey("u") && CameOverPlainHttp(request);
 

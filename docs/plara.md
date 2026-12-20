@@ -30,11 +30,12 @@ osu! finds rulesets with `Type.GetType`, which a separate `AssemblyLoadContext` 
 
 Each ruleset has a profile (`PlaraProfiles`, keyed by the DLL's assembly name), with one of two star sources:
 
-- **Own**: the ruleset's own difficulty calculator, which is a real one. This is tau and soyokaze; osu!fps and FPSosu
+- **Own**: the ruleset's own difficulty calculator, which is a real one. This is tau, soyokaze and osu!space; osu!fps and FPSosu
   use osu!'s.
 - **Pla-ra**: a timing model, for rulesets whose own calculator is a placeholder. These are sentakki, rush,
-  hishigata, swing, bosu, touhosu and sandbox. It rates the map *after the ruleset converts it* with the play's mods,
-  so mods like sentakki's EX are counted automatically. It reads only judged notes' times, chords (15 ms) and holds.
+  hishigata, swing, bosu, touhosu, keybosu! and sandbox. It rates the map *after the ruleset converts it* with the play's mods,
+  so mods like sentakki's EX are counted automatically. It reads only judged notes' times, chords (15 ms) and holds. In
+  bullet-dodging rulesets (`Dodging`: bosu and touhosu), speed mods scale note deltas by `√rate` instead of `rate`.
   - Three strain skills, built like osu!'s: Density (decay 0.3), Stamina (0.85) and Rhythm (sin² of log₂ of the gap
     ratio).
   - The usual 400 ms peaks, weighted 0.9ⁱ.
@@ -56,6 +57,8 @@ pp = 1.2 · ★³ · acc⁵ · (1 − misses/N)⁴ · (0.95 + 0.4·min(1, N/2000
 - **Totals** are each player's best pp per map, weighted 0.95ⁱ, with no bonus for play count.
 - **The miss penalty** is the share of notes missed. osu!'s per-miss curve would take nearly every play in these
   rulesets to 0.
+- **Bullet-dodging rulesets** (`Dodging`: bosu, touhosu): every bullet is a judged note and a miss is a hit taken, so each
+  hit costs 3% (`0.97^hits`) regardless of total bullet count, and the length bonus caps at `2,000` notes.
 
 **Mods.** Each profile lists the mods that give pp and their multipliers:
 
@@ -73,8 +76,9 @@ pp = 1.2 · ★³ · acc⁵ · (1 − misses/N)⁴ · (0.95 + 0.4·min(1, N/2000
 boards, so a new mod in a re-pinned ruleset can't be farmed before someone has reviewed it. RX and AP have their own
 boards. NT, MG and DL are unranked altogether (osu-web `TomYumCustomRulesets::RULESET_UNRANKED_MODS`).
 
-**Checks.** The sidecar refuses pp when a play's judgements don't add up to the converted map's notes, which stops
-made-up statistics from a scripted submit.
+**Checks.** A pass must judge every basic note (`judged == claimed == rated.Objects`), accuracy is capped at what the
+ruleset's own `ScoreProcessor` computes from the judgements, and when a `.osu` MD5 `checksum` is supplied the sidecar
+verifies the cached or freshly downloaded `.osu` matches it before rating.
 
 ## Running it
 

@@ -5,6 +5,17 @@ TomYum follows [Semantic Versioning](https://semver.org) from 1.0.0 on. Versions
 
 ## Unreleased
 
+### Added
+- **Pla-ra v2 & custom ruleset profiles:** added `osu!space` (`osu.Game.Rulesets.Space`) and `keybosu!` (`osu.Game.Rulesets.Keybosu`) profiles, host assembly resolution for rulesets built against newer lazer tags, `NF` pp support on `sentakki`, and dedicated bullet-dodging rules (`Dodging` on `bosu` and `touhosu`: `√rate` speed scaling, `0.97^hits` per-hit penalty, and a 2,000-note length bonus cap).
+- **Ordered download mirror fallback:** `BeatmapMirrorPool.DownloadMirrors` exposes all enabled download mirrors in priority order, and `DirectEndpoints` tries them sequentially with `X-No-Fallback: 1` when proxying legacy plain-HTTP downloads.
+
+### Fixed
+- **Pla-ra sidecar verification & progressive memory usage:** `PlaraService` now requires `judged == claimed` on passes, caps claimed accuracy by the ruleset's `ScoreProcessor`, validates `.osu` MD5 `checksum` when provided, and avoids `O(N^2 log N)` allocations in `PlaraDifficultyCalculator.CreateDifficultyAttributes` during `CalculateTimed()`.
+- **Local DB & mirror-pool `osu-search-set.php` fallback:** `DirectEndpoints.HandleSearchSetAsync` now resolves already-imported official sets directly from the local database (avoiding mirror 429s on `/np` and `osu://b/` links) and falls back through `IOsuApiClient` before `Direct:MirrorBaseUrl`.
+- **Inactive players in `/top` & unranked `#1` check:** `OsuWebCommunity.GetRankingAsync` and `GetRankedCountAsync` apply `RankingInactivity`, and `TookFirstPlaceAsync` ignores unranked (`s.ranked = 0`) plays.
+- **Sandboxed mobile MAC-hiding adapter hashes:** `ClientHashMatch` treats dot-only adapter lists (`md5(".")`..`md5("." * 64)`) from Android 11+ / iOS / sandboxed clients as meaningless so unrelated mobile devices do not collide on `adaptersMd5`.
+- **Production Caddyfile lazer screenshots:** `deploy/production/Caddyfile` excludes `/ss/<id>/<hash>` from `@tomyum` so osu!lazer web screenshots route to `osu-web`.
+
 ## 1.5.2 (2026-12-15)
 
 ### Fixed

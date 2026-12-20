@@ -302,21 +302,23 @@ public sealed partial class OsuWebCommunity
         public double Pp { get; set; }
     }
 
-    /// <summary>How many visible players <paramref name="ruleset"/>'s ranking has (pp above 0).</summary>
+    /// <summary>How many visible players <paramref name="ruleset"/>'s ranking has (pp above 0 and active).</summary>
     public async Task<int> GetRankedCountAsync(int ruleset, CancellationToken cancellationToken = default)
     {
-        var sql = $"SELECT COUNT(*) AS Value FROM `{OsuWebScores.StatsTable(ruleset)}` s JOIN phpbb_users u ON u.user_id = s.user_id WHERE {Visible} AND s.rank_score > 0";
+        var active = RankingInactivity.SqlCondition("s.last_played", DateTimeOffset.UtcNow);
+        var sql = $"SELECT COUNT(*) AS Value FROM `{OsuWebScores.StatsTable(ruleset)}` s JOIN phpbb_users u ON u.user_id = s.user_id WHERE {Visible} AND s.rank_score > 0{active}";
         return (int)await _db.Database.SqlQueryRaw<long>(sql).SingleAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>The top players by pp in <paramref name="ruleset"/>, optionally in one country.</summary>
+    /// <summary>The top active players by pp in <paramref name="ruleset"/>, optionally in one country.</summary>
     public async Task<IReadOnlyList<RankingEntry>> GetRankingAsync(int ruleset, int count, string? country = null, CancellationToken cancellationToken = default)
     {
+        var active = RankingInactivity.SqlCondition("s.last_played", DateTimeOffset.UtcNow);
         var sql = $$"""
             SELECT u.user_id AS UserId, u.username AS Username, u.country_acronym AS Country, s.rank_score AS Pp,
               s.accuracy_new AS Accuracy, CAST(s.playcount AS SIGNED) AS PlayCount
             FROM `{{OsuWebScores.StatsTable(ruleset)}}` s JOIN phpbb_users u ON u.user_id = s.user_id
-            WHERE {{Visible}} AND s.rank_score > 0 AND ({0} = '' OR u.country_acronym = {0})
+            WHERE {{Visible}} AND s.rank_score > 0{{active}} AND ({0} = '' OR u.country_acronym = {0})
             ORDER BY s.rank_score DESC, u.user_id
             LIMIT {{Math.Clamp(count, 1, 50).ToString(CultureInfo.InvariantCulture)}}
             """;
@@ -446,13 +448,14 @@ public sealed partial class OsuWebCommunity
     public async Task<bool> TookFirstPlaceAsync(ScoreCard score, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(score);
+        // A Relax/Autopilot play has TomYum's leaderboards (by pp), not this one.
         if (!score.Passed || !LeaderboardStatuses.Contains(score.BeatmapStatus) || IsRelaxOrAutopilot(score))
             return false;
 
         var sql = $$"""
             SELECT s.user_id AS UserId, CAST(s.total_score AS SIGNED) AS TotalScore, s.id AS Id
             FROM scores s JOIN phpbb_users u ON u.user_id = s.user_id
-            WHERE s.beatmap_id = {0} AND s.ruleset_id = {1} AND s.passed = 1 AND s.preserve = 1 AND {{Visible}} AND s.id < {2} AND {{NotRelaxOrAutopilot}}
+            WHERE s.beatmap_id = {0} AND s.ruleset_id = {1} AND s.passed = 1 AND s.preserve = 1 AND s.ranked = 1 AND {{Visible}} AND s.id < {2} AND {{NotRelaxOrAutopilot}}
             ORDER BY s.total_score DESC, s.id
             """;
         var others = await _db.Database.SqlQueryRaw<LeaderRow>(sql, score.BeatmapId, score.Ruleset, score.ScoreId)
@@ -639,7 +642,7 @@ public sealed partial class OsuWebCommunity
             BeatmapStatus = row.BeatmapStatus,
             BeatmapMaxCombo = (int)row.BeatmapMaxCombo,
         };
-        if (_stars is not null && completed.BeatmapId > 0 && (completed.Ruleset != row.MapRuleset || completed.Mods.Any(StarRatingMods.Contains))
+        if (_stars is not null && completed.BeatmapId > 0 && (completed.Ruleset != row.MapRuleset || _stars.AffectsStarRating(completed.Mods))
             && await _stars.GetAsync(completed.BeatmapId, completed.Ruleset, completed.Mods, cancellationToken).ConfigureAwait(false) is { } stars)
         {
             completed = completed with { StarRating = stars };
@@ -801,7 +804,7 @@ public sealed partial class OsuWebCommunity
         {
             var card = ToCard(row);
             // The stored rating is the map's own ruleset without mods: others need working out.
-            if (_stars is not null && card.BeatmapId > 0 && (card.Ruleset != row.MapRuleset || card.Mods.Any(StarRatingMods.Contains))
+            if (_stars is not null && card.BeatmapId > 0 && (card.Ruleset != row.MapRuleset || _stars.AffectsStarRating(card.Mods))
                 && await _stars.GetAsync(card.BeatmapId, card.Ruleset, card.Mods, cancellationToken).ConfigureAwait(false) is { } stars)
             {
                 card = card with { StarRating = stars };

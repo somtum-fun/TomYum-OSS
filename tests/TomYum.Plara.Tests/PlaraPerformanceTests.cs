@@ -51,6 +51,33 @@ public class PlaraPerformanceTests
     }
 
     [Fact]
+    public void A_dodging_ruleset_counts_each_hit_on_its_own()
+    {
+        // touhosu: N is bullets, so a hit costs 3% whatever the bullet count (not 191/27769 = 0.7% of N).
+        var touhosu = PlaraProfiles.Find("osu.Game.Rulesets.Touhosu")!;
+        Assert.True(touhosu.Dodging);
+        double clean = PlaraPerformanceCalculator.Calculate(touhosu, 10, 27769, 1, 0, [])!.Value;
+        double ten = PlaraPerformanceCalculator.Calculate(touhosu, 10, 27769, 1, 10, [])!.Value;
+        Assert.Equal(System.Math.Pow(0.97, 10), ten / clean, 6);
+        double hitALot = PlaraPerformanceCalculator.Calculate(touhosu, 10, 27769, 1, 191, ["NF"])!.Value;
+        Assert.True(hitALot < clean * 0.01);
+    }
+
+    [Fact]
+    public void A_dodging_rulesets_bullets_dont_make_the_length_bonus()
+    {
+        var bosu = PlaraProfiles.Find("osu.Game.Rulesets.Bosu")!;
+        Assert.True(bosu.Dodging);
+        Assert.Equal(PlaraPerformanceCalculator.Calculate(bosu, 10, 2000, 1, 0, [])!.Value, PlaraPerformanceCalculator.Calculate(bosu, 10, 27769, 1, 0, [])!.Value, 9);
+        Assert.False(hishigata.Dodging);
+        Assert.True(PlaraPerformanceCalculator.Calculate(hishigata, 10, 27769, 1, 0, [])!.Value > PlaraPerformanceCalculator.Calculate(hishigata, 10, 2000, 1, 0, [])!.Value);
+    }
+
+    [Fact]
+    public void Sentakki_no_fail_gives_pp() =>
+        Assert.NotNull(PlaraPerformanceCalculator.Calculate(sentakki, 5, 1000, 0.9, 3, ["NF"]));
+
+    [Fact]
     public void Sandbox_gives_no_pp()
     {
         Assert.Null(PlaraPerformanceCalculator.Calculate(PlaraProfiles.Find("osu.Game.Rulesets.Sandbox")!, 5, 1000, 1, 0, []));
@@ -81,6 +108,8 @@ public class PlaraPerformanceTests
     [InlineData("osu.Game.Rulesets.Sandbox")]
     [InlineData("osu.Game.Rulesets.Bosu")]
     [InlineData("osu.Game.Rulesets.Touhosu")]
+    [InlineData("osu.Game.Rulesets.Keybosu")]
+    [InlineData("osu.Game.Rulesets.Space")]
     public void Every_enabled_ruleset_has_a_profile(string assembly) => Assert.NotNull(PlaraProfiles.Find(assembly));
 
     [Fact]

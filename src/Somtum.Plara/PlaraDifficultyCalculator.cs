@@ -43,11 +43,28 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
     private const int max_judged_objects = 500_000;
 
     private readonly double scale;
+    private readonly bool dodging;
+    private IBeatmap? progressiveBeatmap;
+    private int progressiveRootCount;
+    private int progressiveObjectCount;
+    private int progressiveMaxCombo;
+    private Skill[]? cachedSkills;
+    private int cachedSkillProcessCount = -1;
+    private double cachedDensity;
+    private double cachedStamina;
+    private double cachedRhythm;
+    private double cachedRaw;
 
-    public PlaraDifficultyCalculator(IRulesetInfo ruleset, IWorkingBeatmap beatmap, double scale)
+    /// <summary>
+    /// With <c>dodging</c> (<see cref="PlaraProfile.Dodging"/>: bosu, touhosu), speed mods count as √rate. Dodging
+    /// doesn't get harder in step with the bullet rate the way tapping does, and at the full rate DT 2.0 was most of
+    /// the board.
+    /// </summary>
+    public PlaraDifficultyCalculator(IRulesetInfo ruleset, IWorkingBeatmap beatmap, double scale, bool dodging = false)
         : base(ruleset, beatmap)
     {
         this.scale = scale;
+        this.dodging = dodging;
     }
 
     public override int Version => PlaraProfiles.VERSION;
@@ -88,6 +105,21 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
         return list;
     }
 
+    /// <summary>Counts judged notes (basic judgements, nested ones too) without allocating or sorting.</summary>
+    public static int CountJudgedObjects(IEnumerable<HitObject> hitObjects)
+    {
+        int count = 0;
+
+        foreach (var h in hitObjects)
+        {
+            accumulateCounts(h, ref count, ref UnsafeNullCombo.Ignore);
+            if (count >= max_judged_objects)
+                break;
+        }
+
+        return count;
+    }
+
     /// <summary>How many judgements of the map affect combo.</summary>
     public static int MaxCombo(IEnumerable<HitObject> hitObjects)
     {
@@ -107,9 +139,28 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
         return combo;
     }
 
+    private static void accumulateCounts(HitObject h, ref int objectCount, ref int maxCombo)
+    {
+        if (objectCount < max_judged_objects && h.Judgement.MaxResult.IsBasic())
+            objectCount++;
+        if (h.Judgement.MaxResult.AffectsCombo())
+            maxCombo++;
+
+        foreach (var nested in h.NestedHitObjects)
+            accumulateCounts(nested, ref objectCount, ref maxCombo);
+    }
+
+    private static class UnsafeNullCombo
+    {
+        [ThreadStatic]
+        internal static int Ignore;
+    }
+
     protected override IEnumerable<DifficultyHitObject> CreateDifficultyHitObjects(IBeatmap beatmap, Mod[] mods)
     {
         double clockRate = ModUtils.CalculateRateWithMods(mods);
+        if (dodging)
+            clockRate = Math.Sqrt(clockRate);
 
         var chords = new List<List<HitObject>>();
         foreach (var h in JudgedObjects(beatmap.HitObjects))
@@ -144,20 +195,44 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
 
     protected override DifficultyAttributes CreateDifficultyAttributes(IBeatmap beatmap, Mod[] mods, Skill[] skills)
     {
-        double density = Math.Sqrt(skills[0].DifficultyValue());
-        double stamina = Math.Sqrt(skills[1].DifficultyValue());
-        double rhythm = Math.Sqrt(skills[2].DifficultyValue());
-        double raw = Math.Pow(Math.Pow(density, 1.1) + Math.Pow(stamina, 1.1) + Math.Pow(rhythm, 1.1), 1 / 1.1);
+        // Reuse exact strain difficulty values across CalculateTimed() steps where no new DifficultyHitObject was processed.
+        int processedCount = skills.Length > 0 && skills[0] is PlaraDensity d ? d.ProcessedCount : -1;
+        if (!ReferenceEquals(skills, cachedSkills) || processedCount < 0 || processedCount != cachedSkillProcessCount)
+        {
+            cachedDensity = Math.Sqrt(skills[0].DifficultyValue());
+            cachedStamina = Math.Sqrt(skills[1].DifficultyValue());
+            cachedRhythm = Math.Sqrt(skills[2].DifficultyValue());
+            cachedRaw = Math.Pow(Math.Pow(cachedDensity, 1.1) + Math.Pow(cachedStamina, 1.1) + Math.Pow(cachedRhythm, 1.1), 1 / 1.1);
+            cachedSkills = skills;
+            cachedSkillProcessCount = processedCount;
+        }
+
+        // Count judged objects and max combo incrementally when CalculateTimed() appends hitobjects to the same progressive beatmap,
+        // avoiding O(N^2 log N) list allocations and LOH churn on dense bullet-hell maps (e.g. touhosu under LowLatency GC).
+        var rootObjects = beatmap.HitObjects;
+        int rootCount = rootObjects.Count;
+        if (!ReferenceEquals(beatmap, progressiveBeatmap) || rootCount < progressiveRootCount)
+        {
+            progressiveBeatmap = beatmap;
+            progressiveRootCount = 0;
+            progressiveObjectCount = 0;
+            progressiveMaxCombo = 0;
+        }
+
+        for (int i = progressiveRootCount; i < rootCount; i++)
+            accumulateCounts(rootObjects[i], ref progressiveObjectCount, ref progressiveMaxCombo);
+
+        progressiveRootCount = rootCount;
 
         return new PlaraDifficultyAttributes
         {
             Mods = mods,
-            StarRating = scale * raw,
-            Density = density,
-            Stamina = stamina,
-            Rhythm = rhythm,
-            ObjectCount = JudgedObjects(beatmap.HitObjects).Count,
-            MaxCombo = MaxCombo(beatmap.HitObjects),
+            StarRating = scale * cachedRaw,
+            Density = cachedDensity,
+            Stamina = cachedStamina,
+            Rhythm = cachedRhythm,
+            ObjectCount = progressiveObjectCount,
+            MaxCombo = progressiveMaxCombo,
         };
     }
 }
@@ -183,6 +258,8 @@ public class PlaraHitObject : DifficultyHitObject
 /// <summary>Bursts: decays fast, so only the densest moments count.</summary>
 public class PlaraDensity : StrainDecaySkill
 {
+    internal int ProcessedCount { get; private set; }
+
     public PlaraDensity(Mod[] mods)
         : base(mods)
     {
@@ -190,7 +267,12 @@ public class PlaraDensity : StrainDecaySkill
 
     protected override double SkillMultiplier => 1;
     protected override double StrainDecayBase => 0.3;
-    protected override double StrainValueOf(DifficultyHitObject current) => ((PlaraHitObject)current).Load;
+
+    protected override double StrainValueOf(DifficultyHitObject current)
+    {
+        ProcessedCount++;
+        return ((PlaraHitObject)current).Load;
+    }
 }
 
 /// <summary>Long streams: decays slowly, so it builds over sustained sections.</summary>

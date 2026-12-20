@@ -22,11 +22,19 @@ public class PlaraPerformanceAttributes : PerformanceAttributes
 /// <summary>
 /// One pp formula for every custom ruleset, on its stars (Pla-ra's or its own):
 /// <c>pp = 1.2 · ★³ · acc⁵ · (1 − misses/N)⁴ · length · mods</c>. N is the map's judged notes. The miss penalty is the
-/// share of notes missed, not osu!'s per-miss curve (which takes nearly every play in these rulesets to 0).
+/// share of notes missed, not osu!'s per-miss curve (which takes nearly every play in these rulesets to 0). A dodging
+/// ruleset (<see cref="PlaraProfile.Dodging"/>) is the other way round: N is thousands of bullets, so each hit taken
+/// costs <see cref="DodgingHitCost"/> of the pp (0.97^hits) and the length bonus stops at <see cref="DodgingLengthNotes"/>.
 /// </summary>
 public class PlaraPerformanceCalculator : PerformanceCalculator
 {
     public const double K = 1.2;
+
+    /// <summary>What each hit taken costs a dodging ruleset's play (3%: 10 hits keep 74%, 50 keep 22%).</summary>
+    public const double DodgingHitCost = 0.03;
+
+    /// <summary>A dodging ruleset's length bonus counts at most this many notes (bullets aren't length).</summary>
+    public const int DodgingLengthNotes = 2000;
 
     private readonly PlaraProfile profile;
 
@@ -66,8 +74,9 @@ public class PlaraPerformanceCalculator : PerformanceCalculator
         double missed = Math.Clamp(misses, 0, objects);
         double pp = K * Math.Pow(stars, 3);
         pp *= Math.Pow(Math.Clamp(accuracy, 0, 1), 5);
-        pp *= Math.Pow(1 - missed / objects, 4);
-        pp *= 0.95 + 0.4 * Math.Min(1, objects / 2000.0) + (objects > 2000 ? 0.5 * Math.Log10(objects / 2000.0) : 0);
+        pp *= profile.Dodging ? Math.Pow(1 - DodgingHitCost, missed) : Math.Pow(1 - missed / objects, 4);
+        double length = profile.Dodging ? Math.Min(objects, DodgingLengthNotes) : objects;
+        pp *= 0.95 + 0.4 * Math.Min(1, length / 2000.0) + (length > 2000 ? 0.5 * Math.Log10(length / 2000.0) : 0);
         if (objects < 50)
             pp *= objects / 50.0;
         if (noFail)
@@ -109,7 +118,7 @@ public static class PlaraCalculators
     {
         var profile = ProfileFor(ruleset);
         return profile?.Source == PlaraStarSource.Plara
-            ? new PlaraDifficultyCalculator(ruleset.RulesetInfo, beatmap, profile.Scale)
+            ? new PlaraDifficultyCalculator(ruleset.RulesetInfo, beatmap, profile.Scale, profile.Dodging)
             : ruleset.CreateDifficultyCalculator(beatmap);
     }
 

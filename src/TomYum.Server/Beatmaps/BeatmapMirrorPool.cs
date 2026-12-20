@@ -72,17 +72,20 @@ public sealed class BeatmapMirrorPool : IDisposable
         return Configured is { } configured ? [configured] : [];
     }
 
-    /// <summary>Where players' downloads go: the first enabled download mirror, or null for the server's <c>Direct:*</c>.</summary>
-    public Mirror? DownloadMirror
+    /// <summary>Where players' downloads go, in priority order; empty when the panel sets none (use <c>Direct:*</c>).</summary>
+    public IReadOnlyList<Mirror> DownloadMirrors
     {
         get
         {
             // Read in the background when it's time; a download never waits for the database.
             if (_time.GetUtcNow() - _readAt >= ReadEvery)
                 _ = Task.Run(() => FromPanelAsync(CancellationToken.None));
-            return _fromPanel?.FirstOrDefault(m => m.Downloads);
+            return _fromPanel is null ? [] : [.. _fromPanel.Where(m => m.Downloads)];
         }
     }
+
+    /// <summary>Where players' downloads go: the first enabled download mirror, or null for the server's <c>Direct:*</c>.</summary>
+    public Mirror? DownloadMirror => DownloadMirrors.Count > 0 ? DownloadMirrors[0] : null;
 
     /// <summary>The pace (and pause) of <paramref name="mirror"/>.</summary>
     public OsuApiBudget PaceFor(Mirror mirror)
