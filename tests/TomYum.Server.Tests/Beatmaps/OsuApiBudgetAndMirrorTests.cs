@@ -197,6 +197,38 @@ public sealed class OsuApiBudgetAndMirrorTests
         }
     }
 
+    [Fact]
+    public async Task BudgetWaitLongerThanPerRequestTimeout_DoesNotCancelRequest_WhileSlowUpstreamStillTimesOut()
+    {
+        using var budget = new OsuApiBudget(TimeProvider.System, perMinute: 1, window: TimeSpan.FromMilliseconds(350));
+        var inner = new DelayedHandler(delayMs: 20);
+        using var handler = new OsuApiBudgetHandler(budget, requestTimeout: TimeSpan.FromMilliseconds(150)) { InnerHandler = inner };
+        using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+
+        // First request takes the 1-slot window immediately.
+        using var first = await http.GetAsync("https://osu.ppy.sh/api/v2/beatmapsets/1");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        // Second request waits ~350ms (> 150ms per-request timeout) in the budget queue, then completes in 20ms.
+        using var second = await http.GetAsync("https://osu.ppy.sh/api/v2/beatmapsets/2");
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        // A genuinely slow upstream (> 150ms after slot acquisition) still times out cleanly.
+        inner.DelayMs = 1000;
+        await Assert.ThrowsAsync<TaskCanceledException>(() => http.GetAsync("https://osu.ppy.sh/api/v2/beatmapsets/3"));
+    }
+
+    private sealed class DelayedHandler(int delayMs) : HttpMessageHandler
+    {
+        public int DelayMs { get; set; } = delayMs;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(DelayMs, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        }
+    }
+
     internal static BeatmapMirrorPool Pool(OsuApiBudget pace) =>
         new(new MirrorOptions(), pace, TimeProvider.System, NullLogger<BeatmapMirrorPool>.Instance);
 }

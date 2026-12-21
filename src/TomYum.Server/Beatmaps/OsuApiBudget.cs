@@ -140,11 +140,15 @@ public sealed class OsuApiBudget : IDisposable
 /// </summary>
 public sealed class OsuApiBudgetHandler : DelegatingHandler
 {
-    private readonly OsuApiBudget _budget;
+    public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(30);
 
-    public OsuApiBudgetHandler(OsuApiBudget budget)
+    private readonly OsuApiBudget _budget;
+    private readonly TimeSpan _requestTimeout;
+
+    public OsuApiBudgetHandler(OsuApiBudget budget, TimeSpan? requestTimeout = null)
     {
         _budget = budget;
+        _requestTimeout = requestTimeout ?? DefaultRequestTimeout;
     }
 
     public static bool IsOsuApi(Uri? uri) =>
@@ -157,6 +161,12 @@ public sealed class OsuApiBudgetHandler : DelegatingHandler
         ArgumentNullException.ThrowIfNull(request);
         if (IsOsuApi(request.RequestUri))
             await _budget.WaitAsync(cancellationToken).ConfigureAwait(false);
-        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (_requestTimeout == Timeout.InfiniteTimeSpan || _requestTimeout <= TimeSpan.Zero)
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        // Apply the per-request network timeout AFTER acquiring a rate-limit slot so waiting in the
+        // sliding-window queue never triggers a false HttpClient.Timeout before sending the request.
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(_requestTimeout);
+        return await base.SendAsync(request, attemptCts.Token).ConfigureAwait(false);
     }
 }

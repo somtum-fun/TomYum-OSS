@@ -313,7 +313,8 @@ builder.Services.AddHttpClient<BeatmapMirror>(http =>
 builder.Services.AddHttpClient<OsuApiClient>(http =>
 {
     http.BaseAddress = new Uri(osuOptions.BaseUrl);
-    http.Timeout = TimeSpan.FromSeconds(30);
+    // Per-request 30s timeout is enforced inside OsuApiBudgetHandler AFTER acquiring a budget slot.
+    http.Timeout = Timeout.InfiniteTimeSpan;
 }).AddHttpMessageHandler<OsuApiBudgetHandler>();
 builder.Services.AddTransient<IOsuApiClient, MirrorFirstOsuApiClient>();
 builder.Services.AddSingleton<BeatmapService>();
@@ -333,7 +334,8 @@ builder.Services.AddScoped<CustomBeatmapImporter>();
 builder.Services.AddHttpClient<OsuApiV2Client>(http =>
 {
     http.BaseAddress = new Uri("https://osu.ppy.sh/");
-    http.Timeout = TimeSpan.FromSeconds(30);
+    // Per-request 30s timeout is enforced inside OsuApiBudgetHandler AFTER acquiring a budget slot.
+    http.Timeout = Timeout.InfiniteTimeSpan;
 }).AddHttpMessageHandler<OsuApiBudgetHandler>();
 
 // --- Pluggable pp engine (ADR-0010) ---
