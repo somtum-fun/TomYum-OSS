@@ -72,7 +72,7 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
     /// <summary>Every judged note (nested ones too) whose best result is a basic judgement, in time order.</summary>
     public static List<HitObject> JudgedObjects(IEnumerable<HitObject> hitObjects)
     {
-        var list = new List<HitObject>();
+        var list = new List<HitObject>(Math.Min(CountJudgedObjects(hitObjects), max_judged_objects));
 
         void add(HitObject h)
         {
@@ -162,13 +162,33 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
         if (dodging)
             clockRate = Math.Sqrt(clockRate);
 
-        var chords = new List<List<HitObject>>();
-        foreach (var h in JudgedObjects(beatmap.HitObjects))
+        var judged = JudgedObjects(beatmap.HitObjects);
+        int chordCount = 0;
+        double currentChordStart = double.NaN;
+
+        for (int i = 0; i < judged.Count; i++)
         {
-            if (chords.Count > 0 && h.StartTime - chords[^1][0].StartTime < chord_window)
-                chords[^1].Add(h);
+            double t = judged[i].StartTime;
+            if (chordCount == 0 || !(t - currentChordStart < chord_window))
+            {
+                chordCount++;
+                currentChordStart = t;
+            }
+        }
+
+        var chords = new List<(HitObject First, int Count)>(chordCount);
+        for (int i = 0; i < judged.Count; i++)
+        {
+            var h = judged[i];
+            if (chords.Count > 0 && h.StartTime - chords[^1].First.StartTime < chord_window)
+            {
+                var last = chords[^1];
+                chords[^1] = (last.First, last.Count + 1);
+            }
             else
-                chords.Add(new List<HitObject> { h });
+            {
+                chords.Add((h, 1));
+            }
         }
 
         // Holds by start time, to count the ones still held at each note.
@@ -176,15 +196,15 @@ public class PlaraDifficultyCalculator : DifficultyCalculator
         var held = new List<HitObject>();
         int nextHold = 0;
 
-        var objects = new List<DifficultyHitObject>();
+        var objects = new List<DifficultyHitObject>(Math.Max(0, chords.Count - 1));
         for (int i = 1; i < chords.Count; i++)
         {
-            double start = chords[i][0].StartTime;
+            double start = chords[i].First.StartTime;
             while (nextHold < holds.Count && holds[nextHold].StartTime < start - chord_window)
                 held.Add(holds[nextHold++]);
             held.RemoveAll(h => h.GetEndTime() <= start);
 
-            objects.Add(new PlaraHitObject(chords[i][0], chords[i - 1][0], clockRate, objects, objects.Count, chords[i].Count, held.Count));
+            objects.Add(new PlaraHitObject(chords[i].First, chords[i - 1].First, clockRate, objects, objects.Count, chords[i].Count, held.Count));
         }
 
         return objects;
