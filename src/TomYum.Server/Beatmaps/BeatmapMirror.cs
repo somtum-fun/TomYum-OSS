@@ -188,6 +188,7 @@ public sealed class BeatmapMirror
                 Nsfw = Bool(set, "nsfw"),
                 Storyboard = Bool(set, "storyboard"),
                 ApprovedDate = Date(set, "ranked_date"),
+                Offset = Int(set, "offset") is { } offset ? (short)Math.Clamp(offset, short.MinValue, short.MaxValue) : null,
                 PackTags = set.ValueKind == JsonValueKind.Object && set.TryGetProperty("pack_tags", out var packs) && packs.ValueKind == JsonValueKind.Array
                     ? [.. packs.EnumerateArray().Select(p => p.GetString()).OfType<string>()]
                     : null,

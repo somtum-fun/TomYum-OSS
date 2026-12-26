@@ -133,6 +133,7 @@ public sealed class OsuWebDbContext : DbContext
             set.Property(s => s.LastUpdate).HasColumnName("last_update");
             set.Property(s => s.CoverUpdatedAt).HasColumnName("cover_updated_at");
             set.Property(s => s.Bpm).HasColumnName("bpm");
+            set.Property(s => s.Offset).HasColumnName("offset");
             set.Property(s => s.GenreId).HasColumnName("genre_id");
             set.Property(s => s.LanguageId).HasColumnName("language_id");
             set.Property(s => s.Source).HasColumnName("source");

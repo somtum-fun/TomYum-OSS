@@ -118,6 +118,8 @@ public sealed class OsuWebBeatmapset
 
     public float Bpm { get; set; }
 
+    public short Offset { get; set; }
+
     public ushort GenreId { get; set; } = 1;
 
     public ushort LanguageId { get; set; } = 1;

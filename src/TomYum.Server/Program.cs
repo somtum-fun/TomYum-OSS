@@ -194,6 +194,8 @@ if (databaseOptions.UseOsuWebAccounts)
     builder.Services.AddLeaderHostedService<BeatmapsetExtrasBackfill>();
     // Explicit-content marks (osu!'s nsfw) for sets imported before imports brought them.
     builder.Services.AddLeaderHostedService<BeatmapsetNsfwBackfill>();
+    // Online audio offsets (osu!'s beatmapset.offset) for sets imported before imports brought them.
+    builder.Services.AddLeaderHostedService<BeatmapsetOffsetBackfill>();
     // Lazer presence (TomYum's spectator build publishes it to Redis) and the website's online graph.
     builder.Services.AddSingleton(sp => new LazerPresence(
         sp.GetRequiredService<ILogger<LazerPresence>>(), sp.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>()));

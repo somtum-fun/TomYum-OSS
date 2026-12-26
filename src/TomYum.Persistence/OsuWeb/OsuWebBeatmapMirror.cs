@@ -45,12 +45,13 @@ public sealed class OsuWebBeatmapMirror
         var set = await LoadSetAsync(beatmap, cancellationToken).ConfigureAwait(false);
         var map = await _db.Beatmaps.FirstOrDefaultAsync(b => b.BeatmapId == (uint)beatmap.Id, cancellationToken).ConfigureAwait(false);
         sbyte? setStatus = set?.Approved, mapStatus = map?.Approved;
+        short? setOffset = set?.Offset;
 
         if (!Apply(beatmap, set, map))
             return;
 
-        // A new map or a status that changed (an osu! set's status refreshed, say): lazer looks it up again.
-        bool changed = set is null || map is null || set.Approved != setStatus || map.Approved != mapStatus;
+        // A new map or a status/offset that changed (an osu! set's status refreshed, say): lazer looks it up again.
+        bool changed = set is null || map is null || set.Approved != setStatus || map.Approved != mapStatus || set.Offset != setOffset;
 
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         _db.ChangeTracker.Clear();
@@ -258,6 +259,8 @@ public sealed class OsuWebBeatmapMirror
         }
 
         set.Bpm = details.Bpm ?? set.Bpm;
+        if (details.Offset is { } offset && offset != 0 && set.Offset == 0)
+            set.Offset = offset;
         set.GenreId = (ushort)Math.Clamp(details.GenreId ?? set.GenreId, 1, ushort.MaxValue);
         set.LanguageId = (ushort)Math.Clamp(details.LanguageId ?? set.LanguageId, 1, ushort.MaxValue);
         if (details.Source is { } source)

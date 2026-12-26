@@ -157,17 +157,21 @@ public static class WebEndpoints
         sb.AppendLine(early
             ? EarlyStatus(beatmap.Status, version)
             : string.Create(CultureInfo.InvariantCulture, $"{StatusFor((int)beatmap.Status, formatVersion)}|false|{beatmap.Id}|{beatmap.SetId}|{board.Count}|0|"));
+        var website = context.RequestServices?.GetService<TomYum.Persistence.OsuWeb.OsuWebStableClient>();
         if (version is 0 or >= 5)
         {
             // The map's online offset, then the title shown when it starts (osu!'s own markup and lines;
             // a title of its own starting with "[" would be read as markup).
-            sb.AppendLine("0");
+            var onlineOffset = website is not null
+                ? await website.OnlineOffsetAsync(beatmap.SetId, cancellationToken).ConfigureAwait(false)
+                : 0;
+            sb.AppendLine(onlineOffset.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine(DisplayTitle(beatmap));
         }
         if (version is 0 or 6)
         {
             // The players' average rating (the website's); 10.0 without the website.
-            var rating = context.RequestServices?.GetService<TomYum.Persistence.OsuWeb.OsuWebStableClient>() is { } website
+            var rating = website is not null
                 ? await website.AverageRatingAsync(beatmap.SetId, cancellationToken).ConfigureAwait(false)
                 : 10.0;
             sb.AppendLine(rating.ToString("0.0#", CultureInfo.InvariantCulture));

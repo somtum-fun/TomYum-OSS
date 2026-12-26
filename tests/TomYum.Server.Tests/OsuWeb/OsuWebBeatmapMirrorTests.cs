@@ -120,6 +120,24 @@ public sealed class OsuWebBeatmapMirrorTests : OsuWebDatabaseTest
     }
 
     [MySqlFact]
+    public async Task OnlineOffset_IsMirrored_ReadByStable_AndStaffOverridePreserved()
+    {
+        await using var tomyum = await NewTomYumContextAsync();
+        var map = Map(256800, 95667, RankedStatus.Ranked, api: 1);
+        map.Details = new BeatmapDetails { Offset = -20 };
+
+        await NewRepository(tomyum).UpsertAsync(map);
+        Assert.Equal(-20, await ScalarAsync<int>("SELECT `offset` FROM osu_beatmapsets WHERE beatmapset_id = 95667"));
+        Assert.Equal(-20, await new OsuWebStableClient(NewOsuWebContext()).OnlineOffsetAsync(95667));
+
+        // Staff later sets a custom offset (-8ms) on osu-web; a mirror refresh returning 0 or -20 must not overwrite it.
+        await ExecuteAsync("UPDATE osu_beatmapsets SET `offset` = -8 WHERE beatmapset_id = 95667");
+        map.Details = new BeatmapDetails { Offset = 0 };
+        await NewRepository(tomyum).UpsertAsync(map);
+        Assert.Equal(-8, await ScalarAsync<int>("SELECT `offset` FROM osu_beatmapsets WHERE beatmapset_id = 95667"));
+    }
+
+    [MySqlFact]
     public async Task PackTags_PutTheSetInThosePacks_CreatingMissingOnes()
     {
         await using var tomyum = await NewTomYumContextAsync();

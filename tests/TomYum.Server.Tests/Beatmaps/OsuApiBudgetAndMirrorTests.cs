@@ -16,7 +16,7 @@ public sealed class OsuApiBudgetAndMirrorTests
     private const string SetJson = """
         {"id": 2476607, "artist": "t+pazolite", "title": "Gumbarlzo!", "creator": "Ldnz", "ranked": 1, "status": "ranked",
          "genre_id": 10, "language_id": 5, "video": false, "storyboard": true, "source": "osu! World Cup 2025", "tags": "owc2025 featured artist",
-         "ranked_date": "2026-01-05T20:25:33Z", "last_updated": "2025-12-29T20:10:31Z", "pack_tags": ["S1749", "FM37"], "track_id": 11619,
+         "ranked_date": "2026-01-05T20:25:33Z", "last_updated": "2025-12-29T20:10:31Z", "pack_tags": ["S1749", "FM37"], "track_id": 11619, "offset": -20,
          "beatmaps": [{"id": 5436733, "beatmapset_id": 2476607, "checksum": "285b4d5d3de627e642431948c5c1fd3d", "version": "FOREVER LOVED!",
            "mode_int": 0, "ranked": 1, "difficulty_rating": 6.90278, "total_length": 365, "hit_length": 339, "max_combo": 2496,
            "cs": 3.8, "ar": 9.5, "accuracy": 9, "drain": 5, "bpm": 225, "count_circles": 1201, "count_sliders": 987, "count_spinners": 10,
@@ -60,6 +60,7 @@ public sealed class OsuApiBudgetAndMirrorTests
         Assert.Equal((339, 1201, 987, 10), (map.Details.HitLength, map.Details.CountCircles, map.Details.CountSliders, map.Details.CountSpinners));
         Assert.Equal((10, 5, false, true), (map.Details.GenreId, map.Details.LanguageId, map.Details.Video, map.Details.Storyboard));
         Assert.Equal(["S1749", "FM37"], map.Details.PackTags!);
+        Assert.Equal((short)-20, map.Details.Offset);
         Assert.Equal(new DateTimeOffset(2026, 1, 5, 20, 25, 33, TimeSpan.Zero), map.Details.ApprovedDate);
     }
 

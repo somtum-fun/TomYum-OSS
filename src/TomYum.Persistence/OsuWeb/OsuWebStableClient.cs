@@ -108,6 +108,12 @@ public sealed class OsuWebStableClient
         return (voted, await AverageRatingAsync(beatmapsetId, cancellationToken).ConfigureAwait(false));
     }
 
+    /// <summary>The set's online audio offset in milliseconds (<c>osu_beatmapsets.offset</c>), 0 when absent.</summary>
+    public async Task<int> OnlineOffsetAsync(int beatmapsetId, CancellationToken cancellationToken = default) =>
+        (await _db.Database.SqlQuery<int>(
+                $"SELECT CAST(`offset` AS SIGNED) AS Value FROM osu_beatmapsets WHERE beatmapset_id = {beatmapsetId}")
+            .ToListAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+
     /// <summary>The set's average rating, 0 without votes (what the website shows).</summary>
     public async Task<double> AverageRatingAsync(int beatmapsetId, CancellationToken cancellationToken = default) =>
         await _db.Database.SqlQuery<double>(
