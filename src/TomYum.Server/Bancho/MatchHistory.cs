@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Diagnostics;
 using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -33,8 +34,13 @@ public sealed class MatchHistory : BackgroundService
     private readonly string _site;
     private readonly PlayerRegistry _players;
     private readonly ILogger<MatchHistory> _logger;
-    private readonly Channel<Func<MySqlConnection, CancellationToken, Task>> _queue =
-        Channel.CreateUnbounded<Func<MySqlConnection, CancellationToken, Task>>(new UnboundedChannelOptions { SingleReader = true });
+    // History is best effort. Never block gameplay or grow without limit during a database outage.
+    private const int QueueLimit = 16384;
+    private readonly record struct PendingWrite(long Timestamp, Func<MySqlConnection, CancellationToken, Task> Write);
+    private readonly Channel<PendingWrite> _queue =
+        Channel.CreateBounded<PendingWrite>(new BoundedChannelOptions(QueueLimit) { SingleReader = true });
+    private long _dropped;
+    private long _lastWarning;
     private readonly ConcurrentDictionary<Match, Room> _rooms = new();
 
     /// <summary>Creates the recorder.</summary>
@@ -210,7 +216,29 @@ public sealed class MatchHistory : BackgroundService
         }, stoppingToken).ConfigureAwait(false);
 
         await foreach (var write in _queue.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
-            await RunAsync(write, stoppingToken).ConfigureAwait(false);
+        {
+            var age = Stopwatch.GetElapsedTime(write.Timestamp);
+            if (age > TimeSpan.FromSeconds(10) && Environment.TickCount64 - _lastWarning >= 30000)
+            {
+                _lastWarning = Environment.TickCount64;
+                _logger.LogWarning("Match history behind by {Seconds}s, {Depth} writes queued", age.TotalSeconds, _queue.Reader.Count);
+            }
+            await RunAsync(write.Write, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _queue.Writer.TryComplete();
+        try
+        {
+            if (ExecuteTask is { } task)
+                await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private void Event(Match match, int userId, string text)
@@ -299,7 +327,15 @@ public sealed class MatchHistory : BackgroundService
         MatchChat.Post(match, BanchoBot.Name, BanchoBot.UserId, $"Match history available [{url} here].", registry: _players);
     }
 
-    private void Enqueue(Func<MySqlConnection, CancellationToken, Task> write) => _queue.Writer.TryWrite(write);
+    private void Enqueue(Func<MySqlConnection, CancellationToken, Task> write)
+    {
+        if (_queue.Writer.TryWrite(new PendingWrite(Stopwatch.GetTimestamp(), write)))
+            return;
+
+        var count = Interlocked.Increment(ref _dropped);
+        if (count == 1 || count % 1000 == 0)
+            _logger.LogWarning("Match history full or closed, {Count} writes dropped since startup", count);
+    }
 
     private async Task RunAsync(Func<MySqlConnection, CancellationToken, Task> write, CancellationToken cancellationToken)
     {

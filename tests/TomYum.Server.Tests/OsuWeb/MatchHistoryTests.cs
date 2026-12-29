@@ -60,7 +60,7 @@ public sealed class MatchHistoryTests : OsuWebDatabaseTest
         match.History.Left(match, 10);
         match.History.Disbanded(match);
 
-        await WaitForAsync("SELECT COUNT(*) FROM matches WHERE end_time IS NOT NULL", 1);
+        // Shutdown drains the queued game, scores and room closure in order.
         await history.StopAsync(CancellationToken.None);
 
         Assert.Equal(1L, await ScalarAsync<long>("SELECT COUNT(*) FROM matches WHERE name = 'peppy''s game' AND private = 1"));

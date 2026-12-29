@@ -18,6 +18,18 @@ namespace TomYum.Server.Tests.OsuWeb;
 public sealed class ModerationDatabaseTests : OsuWebDatabaseTest
 {
     [MySqlFact]
+    public async Task ScoreReportKeepsTheExactModeIdAndSubject()
+    {
+        await using var web = NewOsuWebContext();
+        var community = new OsuWebCommunity(web);
+        var id = await community.AddScoreReportAsync(3, 7, "Cheating", "Review", 10000000555UL);
+        Assert.Equal(1L, await ScalarAsync<long>($"SELECT COUNT(*) FROM osu_user_reports WHERE report_id={id} AND user_id=7 AND score_id=10000000555"));
+        var other = await community.AddReportAsync(3, 7, "Spam", "Other report");
+        Assert.NotEqual(id, other);
+        Assert.Equal(1L, await ScalarAsync<long>($"SELECT COUNT(*) FROM osu_user_reports WHERE report_id={other} AND user_id=7 AND score_id=0"));
+    }
+
+    [MySqlFact]
     public async Task Accounts_CarryRestrictionAndSilence_AsOsuWebDecidesThem()
     {
         var users = new OsuWebUserRepository(NewOsuWebContext());

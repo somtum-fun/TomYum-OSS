@@ -34,45 +34,61 @@ public sealed class BeatmapsetOffsetBackfill(IServiceScopeFactory scopes, ILogge
         var floor = (uint)Beatmap.CustomIdFloor;
         var cursor = (await db.Database.SqlQuery<long>($"SELECT CAST(count AS SIGNED) AS Value FROM osu_counts WHERE name = {CursorName}")
             .ToListAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault();
-        var sets = await db.Beatmapsets.AsNoTracking()
-            .Where(s => s.BeatmapsetId < floor && s.BeatmapsetId > cursor && s.Offset == 0)
-            .OrderBy(s => s.BeatmapsetId)
-            .Select(s => (int)s.BeatmapsetId)
-            .ToListAsync(cancellationToken).ConfigureAwait(false);
-        logger.LogInformation("Beatmap online offsets: checking {Count} beatmap set(s) with the mirrors (from set {Cursor}).", sets.Count, cursor);
-
         var updated = 0;
-        var done = 0;
-        foreach (var setId in sets)
+        var retrySeconds = 15;
+        while (true)
         {
-            using (var json = await mirror.GetSetJsonAsync(setId, cancellationToken).ConfigureAwait(false))
+            var sets = await db.Beatmapsets.AsNoTracking()
+                .Where(s => s.BeatmapsetId < floor && s.BeatmapsetId > cursor && s.Offset == 0)
+                .OrderBy(s => s.BeatmapsetId)
+                .Select(s => (int)s.BeatmapsetId)
+                .Take(50)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (sets.Count == 0)
+                break;
+
+            foreach (var setId in sets)
             {
-                if (json?.RootElement is { ValueKind: System.Text.Json.JsonValueKind.Object } set
-                    && set.TryGetProperty("offset", out var offProp)
-                    && offProp.ValueKind == System.Text.Json.JsonValueKind.Number
-                    && offProp.TryGetInt32(out var rawOffset)
-                    && rawOffset != 0)
+                try
                 {
-                    var clamped = (short)Math.Clamp(rawOffset, short.MinValue, short.MaxValue);
-                    var rows = await db.Database.ExecuteSqlInterpolatedAsync(
-                            $"UPDATE osu_beatmapsets SET `offset` = {clamped} WHERE beatmapset_id = {setId} AND `offset` = 0",
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    if (rows > 0)
+                    using (var json = await mirror.GetSetForBackfillAsync(setId, cancellationToken).ConfigureAwait(false))
                     {
-                        updated++;
-                        await OsuWebBeatmapsetUpdates.QueueAsync(db, setId, cancellationToken).ConfigureAwait(false);
+                        if (json?.RootElement is { ValueKind: System.Text.Json.JsonValueKind.Object } set
+                            && set.TryGetProperty("offset", out var offProp)
+                            && offProp.ValueKind == System.Text.Json.JsonValueKind.Number
+                            && offProp.TryGetInt32(out var rawOffset)
+                            && rawOffset != 0)
+                        {
+                            var clamped = (short)Math.Clamp(rawOffset, short.MinValue, short.MaxValue);
+                            var rows = await db.Database.ExecuteSqlInterpolatedAsync(
+                                    $"UPDATE osu_beatmapsets SET `offset` = {clamped} WHERE beatmapset_id = {setId} AND `offset` = 0",
+                                    cancellationToken)
+                                .ConfigureAwait(false);
+                            if (rows > 0)
+                            {
+                                updated++;
+                                await OsuWebBeatmapsetUpdates.QueueAsync(db, setId, cancellationToken).ConfigureAwait(false);
+                            }
+                        }
                     }
+
                 }
+                catch (HttpRequestException ex)
+                {
+                    logger.LogWarning(ex, "Offset backfill paused at set {SetId}. Retrying in {Seconds}s.", setId, retrySeconds);
+                    await Task.Delay(TimeSpan.FromSeconds(retrySeconds), cancellationToken).ConfigureAwait(false);
+                    retrySeconds = Math.Min(300, retrySeconds * 2);
+                    break;
+                }
+
+                cursor = setId;
+                retrySeconds = 15;
+                await Task.Delay(Pause, cancellationToken).ConfigureAwait(false);
             }
 
-            if (++done % 50 == 0)
-            {
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO osu_counts (name, count) VALUES ({CursorName}, {setId}) ON DUPLICATE KEY UPDATE count = VALUES(count)",
-                    cancellationToken).ConfigureAwait(false);
-            }
-            await Task.Delay(Pause, cancellationToken).ConfigureAwait(false);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO osu_counts (name, count) VALUES ({CursorName}, {cursor}) ON DUPLICATE KEY UPDATE count = VALUES(count)",
+                cancellationToken).ConfigureAwait(false);
         }
 
         await db.Database.ExecuteSqlInterpolatedAsync(

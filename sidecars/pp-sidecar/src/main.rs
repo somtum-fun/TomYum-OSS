@@ -311,6 +311,16 @@ async fn compute(state: &AppState, req: &PpRequest) -> Result<PpResponse, String
         // map's objects (taking from the 300s first), and a failed play counts only what it reached.
         let objects = map.hit_objects.len() as u32;
         let (n100, n50) = (req.n100.min(objects), req.n50.min(objects));
+        // osu_2019 returns empty difficulty attributes below two objects.
+        // Its pp calculation then divides by zero. Keep empty files invalid.
+        if objects == 1 {
+            return Ok(PpResponse {
+                pp: 0.0,
+                star_rating: 0.0,
+                clock_rate: rate,
+                difficulty_adjusted,
+            });
+        }
         let n_miss = req.n_miss.min(objects);
         let n300 = req.n300.min(objects.saturating_sub(n100 + n50 + n_miss));
         let mut calc = OsuPP::from_map(&map)
@@ -424,6 +434,38 @@ mod tests {
 
     const RX: u32 = 1 << 7;
     const HR: u32 = 1 << 4;
+
+    #[tokio::test]
+    async fn single_circle_relax_is_zero_and_normal_maps_still_calculate() {
+        let req = |id| serde_json::from_value::<PpRequest>(serde_json::json!({
+            "beatmapId":id,"mode":0,"mods":RX | DOUBLE_TIME,"n300":1,
+            "n100":0,"n50":0,"nGeki":0,"nKatu":0,"nMiss":0,"maxCombo":1,
+            "passed":true,"clockRate":1.29,"ar":9
+        })).unwrap();
+        let circle = b"osu file format v14
+[HitObjects]
+256,192,899724,5,0,0:0:0:0:
+";
+        let normal = [circle.as_slice(), b"64,32,900000,1,0
+420,360,900300,1,0
+"].concat();
+        let state = AppState {
+            http: reqwest::Client::new(),
+            cache_dir: PathBuf::new(),
+            cache: Arc::new(Mutex::new(HashMap::from([
+                (1, Arc::new(circle.to_vec())), (2, Arc::new(normal)),
+            ]))),
+        };
+        let r = finite(compute(&state, &req(1)).await.unwrap()).unwrap();
+        assert_eq!((r.pp, r.star_rating), (0.0, 0.0));
+        assert_eq!(r.clock_rate, Some(1.29));
+        assert!(r.difficulty_adjusted);
+        let mut full = req(2);
+        full.n300 = 3;
+        full.max_combo = 3;
+        let r = finite(compute(&state, &full).await.unwrap()).unwrap();
+        assert!(r.star_rating > 0.0 && r.pp > 0.0);
+    }
 
     #[test]
     fn custom_rate_only_for_a_rate_mod_off_its_usual_speed() {

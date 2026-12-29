@@ -131,6 +131,10 @@ public sealed class BeatmapMirror
     public Task<JsonDocument?> GetSetJsonAsync(int setId, CancellationToken cancellationToken = default) =>
         setId <= 0 ? Task.FromResult<JsonDocument?>(null) : GetAsync($"api/v2/s/{setId}", cancellationToken);
 
+    // Backfills can advance past a 404, but must resume after a transient outage.
+    internal Task<JsonDocument?> GetSetForBackfillAsync(int setId, CancellationToken cancellationToken) =>
+        GetAsync($"api/v2/s/{setId}", cancellationToken, requireAnswer: true);
+
     /// <summary>Every difficulty of a v2 beatmapset.</summary>
     internal static IReadOnlyList<Beatmap> ParseSet(JsonElement set) =>
         set.TryGetProperty("beatmaps", out var maps) && maps.ValueKind == JsonValueKind.Array
@@ -198,10 +202,14 @@ public sealed class BeatmapMirror
 
     // The first mirror that answers, by priority (BeatmapMirrorPool): one that refused, said "too many" or failed is
     // passed over for the next. A 404 is an answer (it doesn't know the map): osu! is asked instead.
-    private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken)
+    private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken, bool requireAnswer = false)
     {
         if (Bypassed.Value)
+        {
+            if (requireAnswer)
+                throw new HttpRequestException("Mirror lookup suspended.");
             return null;
+        }
         foreach (var mirror in await _pool.LookupMirrorsAsync(cancellationToken).ConfigureAwait(false))
         {
             var pace = _pool.PaceFor(mirror);
@@ -245,6 +253,8 @@ public sealed class BeatmapMirror
                 _logger.LogInformation(ex, "Beatmap mirror {Mirror}: {Path} failed; trying the next.", mirror.Name, path);
             }
         }
+        if (requireAnswer)
+            throw new HttpRequestException("No lookup mirror available.");
         return null;
     }
 

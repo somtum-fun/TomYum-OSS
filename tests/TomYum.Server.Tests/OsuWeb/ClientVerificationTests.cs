@@ -36,7 +36,7 @@ public sealed class ClientVerificationTests : OsuWebDatabaseTest
         var refused = Reply(await LogInAsync(login, "b20140624", laptop));
         Assert.Equal(-1, refused.UserId);
         Assert.Contains($"https://osu.{Domain}/p/verify", refused.Notice);
-        Assert.Contains($"https://osu.{Domain}/home/download", refused.Notice);
+        Assert.Contains($"http://old.{Domain}/download", refused.Notice);
 
         // Trying again stamps the waiting device again (the website offers the one that tried last, in the last day).
         await ExecuteAsync($"UPDATE osu_user_security SET timestamp = NOW() - INTERVAL 2 DAY WHERE user_id = {user.Id} AND verified = 0");
@@ -58,7 +58,7 @@ public sealed class ClientVerificationTests : OsuWebDatabaseTest
         // A build with no hardware hashes can't be checked: a new device for an account that has one.
         var hashless = Reply(await LogInAsync(login, "b1122", null));
         Assert.Equal(-1, hashless.UserId);
-        Assert.Contains($"https://osu.{Domain}/home/download", hashless.Notice);
+        Assert.Contains($"http://old.{Domain}/download", hashless.Notice);
         // b20120522/b20120529 as osu! made them send no disk signature (4 parts): the same, even with the capability.
         Assert.Equal(-1, Reply(await LogInAsync(login, "b20120522", $"{Md5()}:1c.1b.0d:{Md5()}:{Md5()}:", "|tomyum-verify")).UserId);
 
@@ -85,7 +85,7 @@ public sealed class ClientVerificationTests : OsuWebDatabaseTest
         // As osu! made it (no device): refused, pointed at the downloads.
         var unpatched = Reply(await LogInAsync(login, version, null, name: name));
         Assert.Equal(-1, unpatched.UserId);
-        Assert.Contains($"https://osu.{Domain}/home/download", unpatched.Notice);
+        Assert.Contains($"http://old.{Domain}/download", unpatched.Notice);
 
         // Patched (step 12 of the client patcher): its whole device and the capability. A new device: held.
         var held = Reply(await LogInAsync(login, version, laptop, "|tomyum-verify", name: name));

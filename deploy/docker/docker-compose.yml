@@ -1,8 +1,15 @@
 # TomYum local development stack. Brings up the datastores plus the server and the
 # independently-deployable services as placeholders. NOT a production topology — see
 # deploy/k8s for that. Secrets here are throwaway dev values only.
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "4"
+
 services:
   mysql:
+    logging: *bounded-logs
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: dev-root
@@ -10,7 +17,7 @@ services:
       MYSQL_USER: tomyum
       MYSQL_PASSWORD: tomyum
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
@@ -20,9 +27,10 @@ services:
       retries: 5
 
   redis:
+    logging: *bounded-logs
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -32,6 +40,7 @@ services:
       retries: 5
 
   server:
+    logging: *bounded-logs
     image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-server:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..
@@ -51,7 +60,7 @@ services:
       # Bancho over raw TCP for osu! builds up to b20130815 (docs/old-clients.md).
       TOMYUM_BANCHO__TCP__ENABLED: "true"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
       - "13380-13384:13380-13384"
     volumes:
       # Replays and the .osu cache; kept across rebuilds.
@@ -60,6 +69,7 @@ services:
   # pp sidecar (relax/autopilot pp via akatsuki-pp-rs). The server routes relax/autopilot here
   # and falls back to the in-process official calc if it is down (Performance:Backends fallback).
   pp-sidecar:
+    logging: *bounded-logs
     image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-pp-sidecar:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../../sidecars/pp-sidecar
@@ -67,7 +77,7 @@ services:
       PORT: "9000"
       OSU_CACHE_DIR: /osu-cache
     ports:
-      - "9000:9000"
+      - "127.0.0.1:9000:9000"
     volumes:
       - osu-cache:/osu-cache
     healthcheck:
@@ -79,6 +89,7 @@ services:
   # Pla-ra sidecar: stars and pp for custom lazer rulesets' scores (docs/plara.md). osu-web asks it for every
   # custom ruleset play (TOMYUM_PLARA_URL). It runs the rulesets' own code, so it's apart from the server.
   plara:
+    logging: *bounded-logs
     image: ${TOMYUM_IMAGE_PREFIX:-ghcr.io/somtum-fun}/tomyum-plara:${TOMYUM_IMAGE_TAG:-latest}
     build:
       context: ../..

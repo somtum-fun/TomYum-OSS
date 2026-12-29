@@ -276,17 +276,29 @@ public sealed partial class OsuWebCommunity
     }
 
     /// <summary>A report on a player (as the website files one on a user), for <c>!report</c>. Returns its id.</summary>
-    public async Task<int> AddReportAsync(int reporterId, int userId, string reason, string comments, CancellationToken cancellationToken = default)
+    public Task<int> AddReportAsync(int reporterId, int userId, string reason, string comments, CancellationToken cancellationToken = default) =>
+        AddScoreReportAsync(reporterId, userId, reason, comments, 0, cancellationToken);
+
+    /// <summary>Keep the player as the subject and link the exact website or mode score when supplied.</summary>
+    public async Task<int> AddScoreReportAsync(int reporterId, int userId, string reason, string comments, ulong scoreId, CancellationToken cancellationToken = default)
     {
         if (!ReportReasons.Contains(reason))
             throw new ArgumentOutOfRangeException(nameof(reason), reason, "Not one of the website's report reasons.");
-        await _db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO osu_user_reports (user_id, reportable_type, reportable_id, reason, reporter_id, comments, `timestamp`)
-            VALUES ({userId}, 'user', {userId}, {reason}, {reporterId}, {comments}, UTC_TIMESTAMP())
-            """, cancellationToken).ConfigureAwait(false);
-        return (int)(await _db.Database.SqlQueryRaw<uint?>("SELECT MAX(report_id) AS Value FROM osu_user_reports WHERE reporter_id = {0}", reporterId)
-            .SingleAsync(cancellationToken).ConfigureAwait(false) ?? 0);
+        await _db.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                INSERT INTO osu_user_reports (user_id, reportable_type, reportable_id, reason, reporter_id, comments, score_id, `timestamp`)
+                VALUES ({userId}, 'user', {userId}, {reason}, {reporterId}, {comments}, {scoreId}, UTC_TIMESTAMP())
+                """, cancellationToken).ConfigureAwait(false);
+            return checked((int)await _db.Database.SqlQueryRaw<ulong>("SELECT LAST_INSERT_ID() AS Value")
+                .SingleAsync(cancellationToken).ConfigureAwait(false));
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>How many reports the player filed in the last <paramref name="window"/> (to stop spam).</summary>

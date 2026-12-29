@@ -77,6 +77,18 @@ public sealed class BeatmapMirrorPoolTests
     }
 
     [Fact]
+    public async Task BackfillRetriesOutagesButAcceptsMissingSets()
+    {
+        var hosts = new Hosts(uri => uri.AbsolutePath.EndsWith("/1", StringComparison.Ordinal)
+            ? HttpStatusCode.NotFound : HttpStatusCode.BadGateway);
+        var pool = Pool(new BeatmapMirrorEntry("first", "https://first.example/", RequestsPerMinute: 1000));
+        var mirror = new BeatmapMirror(new HttpClient(hosts), new MirrorOptions(), pool, NullLogger<BeatmapMirror>.Instance);
+        Assert.Null(await mirror.GetSetForBackfillAsync(1, default));
+        await Assert.ThrowsAsync<HttpRequestException>(() => mirror.GetSetForBackfillAsync(2, default));
+        Assert.Null(await mirror.GetSetJsonAsync(2));
+    }
+
+    [Fact]
     public async Task ANotFound_IsAnAnswer_TheNextIsntAsked()
     {
         var hosts = new Hosts(_ => HttpStatusCode.NotFound);
